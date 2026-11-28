@@ -9,6 +9,16 @@ LoongRisc 仿真器开发仓库。
 - `docs/isa/encoding-table.md`：指令编码总表
 - `docs/compiler/compiler-spec.md`：编译器规范
 - `docs/simulator/simulator-spec.md`：仿真器规范
+- `docs/memory/host-dram-spec.md`：Host DRAM 规范
+- `docs/memory/system-bus-spec.md`：SystemBus 规范
+- `docs/memory/device-sram-spec.md`：Device SRAM 规范
+- `docs/device/mmio-status-spec.md`：MMIO 状态框架规范
+- `docs/device/dma-engine-spec.md`：DMA Engine 规范
+- `docs/device/vector-engine-spec.md`：Vector Engine 规范
+- `docs/device/matrix-engine-spec.md`：Matrix Engine 规范
+- `docs/hardware/hardware-architecture.md`：异构设备硬件架构规范
+- `docs/runtime/runtime-spec.md`：异构 Runtime 规范
+- `docs/development/development-plan.md`：开发计划
 
 ## 代码结构
 

@@ -75,7 +75,9 @@ AccessStatus Memory::storeWord(std::uint32_t addr, std::uint32_t value) {
   return status;
 }
 
-CpuState::CpuState(std::size_t memoryBytes) : memory(memoryBytes) { regs_.fill(0); }
+CpuState::CpuState(std::size_t memoryBytes) : memory(memoryBytes) {
+  regs_.fill(0);
+}
 
 std::uint32_t CpuState::readReg(std::uint8_t idx) const {
   if (idx >= kRegisterCount) {
@@ -93,7 +95,8 @@ void CpuState::writeReg(std::uint8_t idx, std::uint32_t value) {
   }
 }
 
-void CpuState::fault(FaultCause cause, std::uint32_t atPc, std::uint32_t address) {
+void CpuState::fault(FaultCause cause, std::uint32_t atPc,
+                     std::uint32_t address) {
   status = CoreStatus::Fault;
   faultCause = cause;
   faultPc = atPc;
@@ -101,6 +104,8 @@ void CpuState::fault(FaultCause cause, std::uint32_t atPc, std::uint32_t address
   pc = atPc;
 }
 
-void CpuState::halt() { status = CoreStatus::Halted; }
+void CpuState::halt() {
+  status = CoreStatus::Halted;
+}
 
 } // namespace loongrisc

@@ -35,7 +35,9 @@ public:
   AccessStatus storeByte(std::uint32_t addr, std::uint8_t value);
   AccessStatus storeHalf(std::uint32_t addr, std::uint16_t value);
   AccessStatus storeWord(std::uint32_t addr, std::uint32_t value);
-  std::size_t size() const { return data_.size(); }
+  std::size_t size() const {
+    return data_.size();
+  }
 
 private:
   AccessStatus check(std::uint32_t addr, std::uint32_t width) const;

@@ -6,25 +6,18 @@
 namespace loongrisc {
 
 enum class Op {
-  kAdd,
-  kSub,
-  kAnd,
-  kOr,
-  kXor,
-  kAddi,
-  kLw,
-  kSw,
-  kBeq,
-  kBne,
-  kJ,
-  kJal,
-  kJr,
-  kJalr,
-  kUnknown,
+  kAdd, kSub, kAnd, kOr, kXor, kSll, kSrl, kSra, kSlt, kSltu,
+  kAddi, kAndi, kOri, kXori, kLui, kSlti, kSltiu, kSlli, kSrli, kSrai, kAuipc,
+  kLb, kLbu, kLh, kLhu, kLw, kSb, kSh, kSw,
+  kBeq, kBne, kBlt, kBle, kBltu, kBleu,
+  kJ, kJal, kJr, kJalr,
+  kFence, kEcall, kEbreak, kHalt,
+  kMul, kMulh, kMulhu, kMulhsu, kDiv, kDivu, kRem, kRemu,
+  kIllegal,
 };
 
 struct DecodedInstruction {
-  Op op = Op::kUnknown;
+  Op op = Op::kIllegal;
   std::uint8_t rs = 0;
   std::uint8_t rt = 0;
   std::uint8_t rd = 0;

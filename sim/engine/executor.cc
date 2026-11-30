@@ -17,25 +17,35 @@ std::uint32_t branchTarget(std::uint32_t pc, std::uint16_t imm16) {
   return static_cast<std::uint32_t>(target);
 }
 
-FaultCause loadCause(AccessStatus status) {
-  return status == AccessStatus::Misaligned ? FaultCause::LoadMisaligned
-                                            : FaultCause::LoadAccessFault;
-}
-
-FaultCause storeCause(AccessStatus status) {
-  return status == AccessStatus::Misaligned ? FaultCause::StoreMisaligned
-                                            : FaultCause::StoreAccessFault;
-}
 } // namespace
 
-Simulator::Simulator(std::size_t memoryBytes) : state_(memoryBytes) {}
+Simulator::Simulator(std::size_t memoryBytes)
+    : dram_(memoryBytes), bus_(dram_), state_(bus_) {}
+
+FaultCause Simulator::faultFor(BusStatus status, bool store, bool fetch) const {
+  if (status == BusStatus::Misaligned) {
+    if (fetch) {
+      return FaultCause::InstructionMisaligned;
+    }
+    return store ? FaultCause::StoreMisaligned : FaultCause::LoadMisaligned;
+  }
+  if (status == BusStatus::SlaveError || status == BusStatus::Prohibited) {
+    return FaultCause::BusFault;
+  }
+  if (fetch) {
+    return FaultCause::InstructionAccessFault;
+  }
+  return store ? FaultCause::StoreAccessFault : FaultCause::LoadAccessFault;
+}
 
 void Simulator::loadProgramWords(const std::vector<std::uint32_t>& words,
                                  std::uint32_t baseAddr) {
   std::uint32_t addr = baseAddr;
   for (std::uint32_t word : words) {
-    if (state_.memory.storeWord(addr, word) != AccessStatus::Ok) {
-      state_.fault(FaultCause::StoreAccessFault, baseAddr, addr);
+    const BusResponse response = bus_.access(
+        BusRequest{SystemBus::kCoreData, addr, BusSize::Word, true, word});
+    if (response.status != BusStatus::Ok) {
+      state_.fault(faultFor(response.status, true, false), baseAddr, addr);
       return;
     }
     addr += 4U;
@@ -52,12 +62,13 @@ bool Simulator::step(bool trace) {
     state_.fault(FaultCause::InstructionMisaligned, state_.pc, state_.pc);
     return false;
   }
-  std::uint32_t raw = 0;
-  const AccessStatus fetched = state_.memory.loadWord(state_.pc, &raw);
-  if (fetched != AccessStatus::Ok) {
-    state_.fault(FaultCause::InstructionAccessFault, state_.pc, state_.pc);
+  const BusResponse fetched = bus_.access(BusRequest{
+      SystemBus::kCoreInstruction, state_.pc, BusSize::Word, false, 0});
+  if (fetched.status != BusStatus::Ok) {
+    state_.fault(faultFor(fetched.status, false, true), state_.pc, state_.pc);
     return false;
   }
+  const std::uint32_t raw = fetched.data;
   return execute(decode(raw), trace);
 }
 
@@ -227,26 +238,21 @@ bool Simulator::execute(const DecodedInstruction& insn, bool trace) {
   case Op::kLhu:
   case Op::kLw: {
     const std::uint32_t addr = addressOf(state_, insn.rs, insn.imm16);
-    AccessStatus status = AccessStatus::Ok;
-    std::uint32_t value = 0;
-    if (insn.op == Op::kLw) {
-      status = state_.memory.loadWord(addr, &value);
-    } else if (insn.op == Op::kLh || insn.op == Op::kLhu) {
-      std::uint16_t half = 0;
-      status = state_.memory.loadHalf(addr, &half);
-      value = insn.op == Op::kLh
-                  ? static_cast<std::uint32_t>(static_cast<std::int16_t>(half))
-                  : half;
-    } else {
-      std::uint8_t byte = 0;
-      status = state_.memory.loadByte(addr, &byte);
-      value = insn.op == Op::kLb
-                  ? static_cast<std::uint32_t>(static_cast<std::int8_t>(byte))
-                  : byte;
-    }
-    if (status != AccessStatus::Ok) {
-      state_.fault(loadCause(status), pc, addr);
+    const BusSize size = insn.op == Op::kLw ? BusSize::Word
+                         : insn.op == Op::kLh || insn.op == Op::kLhu
+                             ? BusSize::Half
+                             : BusSize::Byte;
+    const BusResponse response = state_.bus().access(
+        BusRequest{SystemBus::kCoreData, addr, size, false, 0});
+    if (response.status != BusStatus::Ok) {
+      state_.fault(faultFor(response.status, false, false), pc, addr);
       return false;
+    }
+    std::uint32_t value = response.data;
+    if (insn.op == Op::kLb) {
+      value = static_cast<std::uint32_t>(static_cast<std::int8_t>(value));
+    } else if (insn.op == Op::kLh) {
+      value = static_cast<std::uint32_t>(static_cast<std::int16_t>(value));
     }
     state_.writeReg(insn.rt, value);
     break;
@@ -256,13 +262,13 @@ bool Simulator::execute(const DecodedInstruction& insn, bool trace) {
   case Op::kSw: {
     const std::uint32_t addr = addressOf(state_, insn.rs, insn.imm16);
     const std::uint32_t value = state_.readReg(insn.rt);
-    const AccessStatus status =
-        insn.op == Op::kSw ? state_.memory.storeWord(addr, value)
-        : insn.op == Op::kSh
-            ? state_.memory.storeHalf(addr, static_cast<std::uint16_t>(value))
-            : state_.memory.storeByte(addr, static_cast<std::uint8_t>(value));
-    if (status != AccessStatus::Ok) {
-      state_.fault(storeCause(status), pc, addr);
+    const BusSize size = insn.op == Op::kSw   ? BusSize::Word
+                         : insn.op == Op::kSh ? BusSize::Half
+                                              : BusSize::Byte;
+    const BusResponse response = state_.bus().access(
+        BusRequest{SystemBus::kCoreData, addr, size, true, value});
+    if (response.status != BusStatus::Ok) {
+      state_.fault(faultFor(response.status, true, false), pc, addr);
       return false;
     }
     break;

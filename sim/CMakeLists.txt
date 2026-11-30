@@ -1,3 +1,5 @@
+add_subdirectory(memory)
+add_subdirectory(bus)
 add_subdirectory(core)
 add_subdirectory(isa)
 add_subdirectory(engine)

@@ -27,7 +27,7 @@ std::uint32_t halt() {
 }
 
 loongrisc::Simulator makeSim(const std::vector<std::uint32_t>& program) {
-  loongrisc::Simulator sim(4096);
+  loongrisc::Simulator sim(64 * 1024);
   sim.loadProgramWords(program, 0);
   return sim;
 }

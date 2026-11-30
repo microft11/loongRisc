@@ -4,8 +4,10 @@
 #include <cstdint>
 #include <vector>
 
+#include "bus/system_bus.h"
 #include "core/cpu.h"
 #include "isa/decoder.h"
+#include "memory/host_memory.h"
 
 namespace loongrisc {
 
@@ -24,9 +26,18 @@ public:
   const CpuState& state() const {
     return state_;
   }
+  SystemBus& bus() {
+    return bus_;
+  }
+  HostMemory& memory() {
+    return dram_;
+  }
 
 private:
   bool execute(const DecodedInstruction& insn, bool trace);
+  FaultCause faultFor(BusStatus status, bool store, bool fetch) const;
+  HostMemory dram_;
+  SystemBus bus_;
   CpuState state_;
 };
 

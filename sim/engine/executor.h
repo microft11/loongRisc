@@ -6,7 +6,9 @@
 
 #include "bus/system_bus.h"
 #include "core/cpu.h"
+#include "device/accelerator.h"
 #include "isa/decoder.h"
+#include "memory/device_sram.h"
 #include "memory/host_memory.h"
 
 namespace loongrisc {
@@ -29,14 +31,19 @@ public:
   SystemBus& bus() {
     return bus_;
   }
-  HostMemory& memory() {
-    return dram_;
+  DeviceSram& sram() {
+    return sram_;
+  }
+  AcceleratorDevice& device() {
+    return device_;
   }
 
 private:
   bool execute(const DecodedInstruction& insn, bool trace);
   FaultCause faultFor(BusStatus status, bool store, bool fetch) const;
   HostMemory dram_;
+  DeviceSram sram_;
+  AcceleratorDevice device_;
   SystemBus bus_;
   CpuState state_;
 };

@@ -20,7 +20,9 @@ std::uint32_t branchTarget(std::uint32_t pc, std::uint16_t imm16) {
 } // namespace
 
 Simulator::Simulator(std::size_t memoryBytes)
-    : dram_(memoryBytes), bus_(dram_), state_(bus_) {}
+    : dram_(memoryBytes), device_(sram_), bus_(dram_), state_(bus_) {
+  bus_.attach(device_);
+}
 
 FaultCause Simulator::faultFor(BusStatus status, bool store, bool fetch) const {
   if (status == BusStatus::Misaligned) {
@@ -69,7 +71,9 @@ bool Simulator::step(bool trace) {
     return false;
   }
   const std::uint32_t raw = fetched.data;
-  return execute(decode(raw), trace);
+  const bool retired = execute(decode(raw), trace);
+  device_.tick();
+  return retired;
 }
 
 void Simulator::run(std::size_t maxSteps, bool trace) {

@@ -8,7 +8,7 @@ FetchContent_Declare(
 set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(googletest)
 
-add_executable(loongrisc_sim_ut instruction_ut.cc bus_ut.cc)
+add_executable(loongrisc_sim_ut instruction_ut.cc bus_ut.cc sram_ut.cc)
 target_link_libraries(loongrisc_sim_ut PRIVATE loongrisc_engine GTest::gtest_main)
 target_include_directories(loongrisc_sim_ut PRIVATE ${CMAKE_SOURCE_DIR}/sim)
 

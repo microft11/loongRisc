@@ -1,4 +1,5 @@
 add_subdirectory(memory)
+add_subdirectory(device)
 add_subdirectory(bus)
 add_subdirectory(core)
 add_subdirectory(isa)

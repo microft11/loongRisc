@@ -1,8 +1,14 @@
 #include "bus/system_bus.h"
 
+#include "device/accelerator.h"
+
 namespace loongrisc {
 
 SystemBus::SystemBus(HostMemory& dram) : dram_(dram) {}
+
+void SystemBus::attach(AcceleratorDevice& device) {
+  device_ = &device;
+}
 
 bool SystemBus::aligned(const BusRequest& request) const {
   const auto width = static_cast<std::uint32_t>(request.size);
@@ -36,6 +42,24 @@ BusResponse SystemBus::access(const BusRequest& request) {
   }
   if (request.masterId == kDma && request.addr >= kMmioBase) {
     response.status = BusStatus::Prohibited;
+    return response;
+  }
+  if (request.addr >= kMmioBase) {
+    if (device_ == nullptr) {
+      response.status = BusStatus::Unmapped;
+      return response;
+    }
+    const MmioResponse mmio =
+        device_->access(request.addr, static_cast<std::uint32_t>(request.size),
+                        request.write, request.data);
+    if (mmio.status == MmioStatus::SlaveError) {
+      response.status = BusStatus::SlaveError;
+    } else if (mmio.status == MmioStatus::Unmapped) {
+      response.status = BusStatus::Unmapped;
+    } else {
+      response.status = BusStatus::Ok;
+      response.data = mmio.data;
+    }
     return response;
   }
   if (!dramAddress(request.addr)) {

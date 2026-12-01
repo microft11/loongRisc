@@ -6,6 +6,8 @@
 
 namespace loongrisc {
 
+class AcceleratorDevice;
+
 enum class BusSize : std::uint8_t { Byte = 1, Half = 2, Word = 4 };
 
 enum class BusStatus : std::uint8_t {
@@ -38,6 +40,7 @@ public:
 
   explicit SystemBus(HostMemory& dram);
 
+  void attach(AcceleratorDevice& device);
   BusResponse access(const BusRequest& request);
 
 private:
@@ -45,6 +48,7 @@ private:
   bool allowed(const BusRequest& request) const;
   bool dramAddress(std::uint32_t addr) const;
   HostMemory& dram_;
+  AcceleratorDevice* device_ = nullptr;
 };
 
 } // namespace loongrisc

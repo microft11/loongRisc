@@ -20,7 +20,7 @@ std::uint32_t branchTarget(std::uint32_t pc, std::uint16_t imm16) {
 } // namespace
 
 Simulator::Simulator(std::size_t memoryBytes)
-    : dram_(memoryBytes), device_(sram_), bus_(dram_), state_(bus_) {
+    : dram_(memoryBytes), device_(sram_, dram_), bus_(dram_), state_(bus_) {
   bus_.attach(device_);
 }
 

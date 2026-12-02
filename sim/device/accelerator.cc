@@ -7,7 +7,8 @@ constexpr std::uint32_t kDeviceId = 0x4C524143U;
 constexpr std::uint32_t kVersion = 0x00010000U;
 } // namespace
 
-AcceleratorDevice::AcceleratorDevice(DeviceSram& sram) : sram_(sram) {
+AcceleratorDevice::AcceleratorDevice(DeviceSram& sram, HostMemory& dram)
+    : sram_(sram), dram_(dram) {
   engines_[0] = Engine{kDmaBase, 1, 0x14, 0x18, 0x1C};
   engines_[1] = Engine{kMatrixBase, 2, 0x40, 0x44, 0x48};
   engines_[2] = Engine{kVectorBase, 3, 0x24, 0x28, 0x2C};
@@ -67,6 +68,7 @@ void AcceleratorDevice::resetEngines() {
     engine.error = 0;
     engine.config.fill(0);
     engine.latched.fill(0);
+    engine.cursor = 0;
   }
   lastError_ = 0;
 }
@@ -93,8 +95,59 @@ void AcceleratorDevice::start(Engine& engine) {
     return;
   }
   engine.latched = engine.config;
+  engine.cursor = 0;
   engine.error = 0;
+  if (engine.id == 1U) {
+    const EngineError error = checkDma(engine);
+    if (error != EngineError::None) {
+      enterError(engine, error);
+      return;
+    }
+  }
   engine.state = EngineState::Busy;
+}
+
+EngineError AcceleratorDevice::checkDma(const Engine& engine) const {
+  const std::uint32_t host = engine.latched[0];
+  const std::uint32_t sramAddr = engine.latched[1];
+  const std::uint32_t count = engine.latched[2];
+  const std::uint32_t direction = engine.latched[3];
+  if (direction > 2U || count == 0U) {
+    return EngineError::BadConfig;
+  }
+  if ((count & 3U) != 0U || (sramAddr & 3U) != 0U ||
+      (direction != 2U && (host & 3U) != 0U)) {
+    return EngineError::Misaligned;
+  }
+  if (static_cast<std::uint64_t>(sramAddr) + count > sram_.size()) {
+    return EngineError::SramOutOfBounds;
+  }
+  if (direction != 2U &&
+      static_cast<std::uint64_t>(host) + count > dram_.size()) {
+    return EngineError::HostOutOfBounds;
+  }
+  return EngineError::None;
+}
+
+void AcceleratorDevice::tickDma(Engine& engine) {
+  const std::uint32_t host = engine.latched[0] + engine.cursor;
+  const std::uint32_t sramAddr = engine.latched[1] + engine.cursor;
+  const std::uint32_t direction = engine.latched[3];
+  if (direction == 2U) {
+    sram_.writeWord(sramAddr, engine.latched[4]);
+  } else if (direction == 0U) {
+    std::uint32_t value = 0;
+    dram_.load(host, 4U, &value);
+    sram_.writeWord(sramAddr, value);
+  } else {
+    std::uint32_t value = 0;
+    sram_.readWord(sramAddr, &value);
+    dram_.store(host, 4U, value);
+  }
+  engine.cursor += 4U;
+  if (engine.cursor == engine.latched[2]) {
+    engine.state = EngineState::Done;
+  }
 }
 
 void AcceleratorDevice::clear(Engine& engine) {
@@ -151,22 +204,29 @@ void AcceleratorDevice::writeEngine(Engine& engine, std::uint32_t offset,
 
 MmioResponse AcceleratorDevice::access(std::uint32_t addr, std::uint32_t width,
                                        bool write, std::uint32_t data) {
+  // SystemBus 把 0xFFFF0000 以上的访问转到这里。低于该地址的是 Host
+  // DRAM，不属于本设备。
   MmioResponse response;
   if (addr < kGlobalBase) {
     return response;
   }
+  // 256 字节为一个窗口：Global，以及 DMA/Matrix/Vector 三个
+  // Engine。窗口之间的空洞保持未映射。
   const bool global = addr >= kGlobalBase && addr < kGlobalBase + kWindowBytes;
   std::uint32_t offset = 0;
   Engine* engine = engineAt(addr, &offset);
   if (!global && engine == nullptr) {
     return response;
   }
+  // MMIO 只接受对齐的 32 位读写。字节、半字或未对齐访问不改变任何寄存器。
   if (width != 4U || (addr & 3U) != 0U) {
     response.status = MmioStatus::SlaveError;
     return response;
   }
   response.status = MmioStatus::Ok;
   if (global) {
+    // 全局窗口只提供设备标识、版本、SRAM 容量、汇总状态和最近错误。除 RESET
+    // 外全部只读。
     const std::uint32_t globalOffset = addr - kGlobalBase;
     if (!write) {
       switch (globalOffset) {
@@ -190,11 +250,13 @@ MmioResponse AcceleratorDevice::access(std::uint32_t addr, std::uint32_t width,
       }
       return response;
     }
+    // 写 1 到 RESET 只恢复三个 Engine 的状态，不清 Device SRAM。
     if (globalOffset == 0x14 && data == 1U) {
       resetEngines();
     }
     return response;
   }
+  // 其余命中的窗口是某个 Engine：读配置或状态，写配置、START 或 CLEAR。
   if (!write) {
     response.data = readEngine(*engine, offset);
     return response;
@@ -205,7 +267,12 @@ MmioResponse AcceleratorDevice::access(std::uint32_t addr, std::uint32_t width,
 
 void AcceleratorDevice::tick() {
   for (Engine& engine : engines_) {
-    if (engine.state == EngineState::Busy) {
+    if (engine.state != EngineState::Busy) {
+      continue;
+    }
+    if (engine.id == 1U) {
+      tickDma(engine);
+    } else {
       engine.state = EngineState::Done;
     }
   }

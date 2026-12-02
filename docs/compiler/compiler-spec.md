@@ -51,7 +51,16 @@ ISA 语义以 `docs/isa/isa-spec.md` 为准。
 
 ## 4. Builtin 与 Intrinsic 映射
 
-异构平台 v1 为 DMA、Matrix 和 Vector 固定功能操作提供 builtin。builtin 在用户代码中表现为函数，但后端将其展开为 MMIO 配置、trigger 与 polling，不生成新的 CPU opcode。
+CUDA 风格 launch、内存地址空间和 Device 内建函数的实现要求见 `docs/programming/cuda-style-impl-spec.md`。
+
+编译器提供两个目标：
+
+- **Host 目标**：LR32I 1.1，生成 Host 程序。
+- **Device 目标**：LR32S 1.0，生成 Scalar kernel binary。
+
+### 4.1 Host builtin
+
+Host 侧可提供 DMA 与 Scalar 启动 builtin：
 
 ```c
 int __builtin_lr_dma_h2d(const void *host_src,
@@ -60,75 +69,54 @@ int __builtin_lr_dma_h2d(const void *host_src,
 int __builtin_lr_dma_d2h(unsigned int sram_src,
                          void *host_dst,
                          unsigned int bytes);
-
-int __builtin_lr_bmm(unsigned int a_sram,
-                     unsigned int b_sram,
-                     unsigned int c_sram,
-                     const struct lr_bmm_config *config);
-
-int __builtin_lr_vadd(unsigned int src0, unsigned int src1,
-                      unsigned int dst, unsigned int length,
-                      unsigned int type);
-int __builtin_lr_vmul(/* 参数同 vadd */);
-int __builtin_lr_vmax(/* 参数同 vadd */);
-int __builtin_lr_vrelu(unsigned int src, unsigned int dst,
-                       unsigned int length, unsigned int type);
-int __builtin_lr_vrequant(unsigned int src, unsigned int dst,
-                          unsigned int length,
-                          int multiplier, unsigned int shift,
-                          int out_zero_point);
+int __builtin_lr_scalar_launch(unsigned int entry,
+                               unsigned int stack_top,
+                               const unsigned int args[4]);
 ```
 
-### 4.1 降级规则
+它们展开为 Host MMIO 配置、START 和 polling。
 
-| Builtin | MMIO 降级 |
-| --- | --- |
-| `dma_h2d/d2h` | 写 DMA 地址、长度和方向，START，然后轮询 STATUS |
-| `bmm` | 写 Matrix 地址、shape、量化参数，START，然后轮询 STATUS |
-| `vadd/vmul/vmax/vrelu/vrequant` | 写 Vector 地址、长度、类型和 OP，START，然后轮询 STATUS |
+### 4.2 Device builtin
 
-以 `__builtin_lr_bmm` 为例：
+Device kernel 只通过 descriptor 启动 M/V：
 
-```asm
-LUI  rBase, 0xFFFF
-ORI  rBase, rBase, 0x2000
-SW   rA,      0x00(rBase)
-SW   rB,      0x04(rBase)
-SW   rC,      0x08(rBase)
-; 继续写 BATCH/M/N/K 与量化参数
-ADDI rTmp, r0, 1
-SW   rTmp,    0x40(rBase)   ; START
-.wait:
-LW   rStatus, 0x44(rBase)
-ADDI rTmp, r0, 1            ; BUSY
-BEQ  rStatus, rTmp, .wait
+```c
+int __builtin_lr_matrix_start(const void *matrix_desc);
+int __builtin_lr_vector_start(const void *vector_desc);
+void __builtin_lr_device_exit(unsigned int exit_code);
 ```
 
-后端在 DONE 时返回 0，在 ERROR 时读取 ERROR 寄存器并返回非零。
+Matrix/Vector builtin 展开为：
 
-### 4.2 编译器实现阶段
+1. `FENCE`，保证 descriptor 写完。
+2. 写 `DESC_ADDR`。
+3. 写 `CONTROL.START`。
+4. 轮询 STATUS。
+5. ERROR 时返回错误，DONE 时返回 0。
 
-在 LLVM/Clang 后端尚未完成前，Runtime 使用 `volatile uint32_t*` 直接访问 MMIO，用户 API 保持不变。后端完成后：
+`device_exit(code)` 把 code 放入 `r1` 并生成 `HALT`。
 
-1. 用户 API `lrBmm` 调用 target builtin。
-2. builtin 转为目标相关 LLVM intrinsic。
-3. intrinsic 展开为 `LUI/ORI/SW/LW/BEQ` 序列。
-4. MMIO 访存标记为 volatile/side-effecting，不能被删除或重排。
+### 4.3 LR32S 限制
 
-### 4.3 内存副作用
+- 只分配 `r0-r15`。
+- 使用 Device ABI：`r1-r4` 参数、`r13=sp`、`r14=lr`。
+- 不生成 ECALL、LR32DIV 或 Host MMIO 访问。
+- kernel 以位置无关方式链接到 Device SRAM。
 
-- DMA H2D builtin 对 Host 输入具有读取副作用。
-- DMA D2H builtin 对 Host 输出具有写入副作用。
-- Matrix/Vector builtin 读写 Device SRAM，必须被视为外部可观察副作用。
-- 第一版 MMIO 强序、Host DRAM 无 cache，不额外插入 `FENCE`。
-- 未来加入 cache/弱序后，在 trigger 前和完成后增加目标相关 fence/cache 维护。
+### 4.4 实现阶段
+
+后端完成前，Host/Device Runtime 都可用 volatile MMIO 和内联汇编实现。完成后 builtin 转为目标 intrinsic，再展开为 `LUI/ORI/SW/LW/BEQ/FENCE/HALT`。
+
+所有 MMIO 和 descriptor builtin 都有外部副作用，不得删除、合并或跨越相关访存重排。
 
 ## 5. 后端启动清单
 
 - 定义目标寄存器信息（`r0-r31` 与别名，PC 独立）
 - 实现调用约定与栈帧生成
 - 添加核心 ISA 指令选择模式
-- 添加 DMA/Matrix/Vector builtin 与 MMIO 展开
+- 增加 LR32S 子目标、16 GPR 与 Device ABI
+- 添加 Host DMA/Scalar builtin
+- 添加 Device Matrix/Vector descriptor builtin
 - 需要时添加 `MOV/NOP` 伪指令展开
 - 按 `encoding-table.md` 实现 MC 编解码
 - 实现汇编解析与打印
@@ -139,7 +127,9 @@ BEQ  rStatus, rTmp, .wait
 - ABI：调用者/被调用者保存正确性
 - 分支：前向/后向位移边界
 - 立即数：符号扩展/零扩展行为
-- Builtin：每个 builtin 产出正确寄存器写、START 和 polling
+- Host builtin：DMA/Scalar 启动序列正确
+- Device builtin：FENCE、DESC_ADDR、START、polling、HALT 正确
+- LR32S：不分配 r16-r31，不生成禁止指令
 - 内存序：MMIO 访问保持 volatile 且不跨 builtin 重排
 - Runtime：普通 MMIO 实现与 builtin 实现行为一致
 - 端到端 C 测试：循环、递归、访存、函数调用链

@@ -7,6 +7,7 @@ Core ISA 分为：
 - **LR32I 1.1**：必选基础整数指令集。
 - **LR32MUL 1.0**：可选乘法扩展。
 - **LR32DIV 1.0**：可选除法/余数扩展。
+- **LR32S 1.0**：Device Scalar Core 使用的 LR32I 子集，见独立 Scalar 规范。
 - **LR-ACC-MMIO 1.0**：基于基础访存指令的异构平台规范，不增加 Core opcode。
 
 目标：
@@ -287,6 +288,8 @@ Core 处于以下状态之一：
 
 MMIO 状态机见 `docs/device/mmio-status-spec.md`。SRAM 能力见 `docs/memory/device-sram-spec.md`。DMA、Vector、Matrix 的寄存器和数值语义分别见 `docs/device/` 下的三份 Engine 规范。
 
+Device Scalar Core 的 LR32S 子集、启动状态和地址空间见 `docs/device/scalar-core-spec.md`。M/V 配置强制使用 `docs/device/descriptor-spec.md`。
+
 ## 10. 暂不包含
 
 - 浮点与向量寄存器
@@ -295,6 +298,5 @@ MMIO 状态机见 `docs/device/mmio-status-spec.md`。SRAM 能力见 `docs/memor
 - 特权级、页表和虚拟内存
 - 中断与异常向量
 - cache 管理指令
-- Device Core 与 Device ISA
 
 这些功能必须通过新 profile/extension 增加，不得改变 LR32I 1.1 已定义编码。

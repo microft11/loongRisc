@@ -9,11 +9,13 @@ Device SRAM 是加速器内部的共享片上存储。它有自己的地址空�
 - DMA Engine
 - Matrix Engine
 - Vector Engine
+- Device Scalar Core（取指、Load/Store）
 
 ```text
 DMA ────────┐
 Matrix ─────┼── Device SRAM
-Vector ─────┘
+Vector ─────┤
+Scalar Core ┘
 ```
 
 Host DRAM 与 Device SRAM 之间只有 DMA 可以搬数据。
@@ -32,7 +34,7 @@ Host DRAM 与 Device SRAM 之间只有 DMA 可以搬数据。
 | 访问宽度 | 1 字节或 4 字节 |
 | 对齐 | 4 字节访问必须 4 字节对齐 |
 | 复位值 | 全 0 |
-| 并发 | 同一时刻只有一个 Engine |
+| 并发 | 同一时刻只有一个 SRAM 使用者 |
 
 容量由 Global MMIO 的 `SRAM_BYTES` 报告。v1 不支持运行时改变容量，也不支持多个 SRAM bank。
 
@@ -61,14 +63,20 @@ SramStatus writeWord(uint32_t addr, uint32_t data);
 - INT32 元素占 4 字节，小端，并且必须 4 字节对齐。
 - DMA v1 只搬 4 字节块，因此 Host 与 SRAM 之间的数据长度必须是 4 的倍数。
 - Matrix/Vector 可以字节写回 INT8 结果。
+- Scalar kernel 代码、栈、数据和 M/V descriptor 都位于 SRAM，由 Runtime 分区，硬件不自动保护区域。
 
 ## 5. 所有权与顺序
 
-v1 所有 Engine 串行执行，因此不需要 SRAM 仲裁器：
+v1 使用固定优先级：
 
-1. DMA 完成后，后续 Matrix 或 Vector 能看到全部写入。
-2. Matrix 完成后，后续 Vector 或 DMA 能看到全部写入。
-3. Engine 进入 ERROR 时，本次操作已经写入的字节保留，不回滚。
+1. BUSY 的 Matrix/Vector Engine。
+2. Scalar Core 数据访问。
+3. Scalar Core 取指。
+4. Host 模式下的 DMA。
+
+Scalar Core BUSY 时 Host 不得启动 DMA。M/V BUSY 时 Scalar Core 的取指和数据访问暂停，完成后恢复。
+
+Engine 进入 ERROR 时，本次操作已经写入的字节保留，不回滚。
 
 系统复位会把 SRAM 清零。Engine 的 MMIO RESET 只复位 Engine 状态，不清 SRAM。
 

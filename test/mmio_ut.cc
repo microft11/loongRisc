@@ -45,12 +45,16 @@ TEST(MmioStatus, CoreReadsIdentityAndSramSize) {
 
 TEST(MmioStatus, StartClearAndIllegalConfig) {
   loongrisc::DeviceSram sram;
-  loongrisc::AcceleratorDevice device(sram);
   loongrisc::HostMemory dram(64 * 1024);
+  loongrisc::AcceleratorDevice device(sram, dram);
   loongrisc::SystemBus bus(dram);
   bus.attach(device);
   ASSERT_EQ(sram.writeWord(0, 0x11223344U), loongrisc::SramStatus::Ok);
 
+  EXPECT_EQ(writeWord(bus, 0xFFFF1004U, 0x80U).status,
+            loongrisc::BusStatus::Ok);
+  EXPECT_EQ(writeWord(bus, 0xFFFF1008U, 4U).status, loongrisc::BusStatus::Ok);
+  EXPECT_EQ(writeWord(bus, 0xFFFF100CU, 2U).status, loongrisc::BusStatus::Ok);
   EXPECT_EQ(writeWord(bus, 0xFFFF1014U, 1U).status, loongrisc::BusStatus::Ok);
   EXPECT_EQ(readWord(bus, 0xFFFF1018U).data,
             static_cast<std::uint32_t>(loongrisc::EngineState::Busy));

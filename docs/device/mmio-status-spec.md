@@ -14,6 +14,7 @@ MMIO 是 Core 控制 DMA、Matrix 和 Vector 的唯一接口。第一版没有�
 | `0xFFFF1000` | DMA | 256 字节 |
 | `0xFFFF2000` | Matrix | 256 字节 |
 | `0xFFFF3000` | Vector | 256 字节 |
+| `0xFFFF4000` | Scalar Core Host Control | 256 字节 |
 
 每个 256 字节块内部未定义的偏移：
 
@@ -34,6 +35,7 @@ MMIO 是 Core 控制 DMA、Matrix 和 Vector 的唯一接口。第一版没有�
 | `0x0C` | `DEVICE_STATUS` | R | `IDLE` | 汇总状态 |
 | `0x10` | `LAST_ERROR` | R | 0 | 最近错误 |
 | `0x14` | `RESET` | W | - | 写 1 复位全部 Engine |
+| `0x18` | `DEVICE_OWNER` | R | 0 | `0=Host`，`1=Scalar Core` |
 
 `DEVICE_STATUS` 优先级：
 
@@ -47,10 +49,10 @@ MMIO 是 Core 控制 DMA、Matrix 和 Vector 的唯一接口。第一版没有�
 | 位 | 内容 |
 | --- | --- |
 | `[7:0]` | 错误码 |
-| `[11:8]` | `1=DMA`，`2=Matrix`，`3=Vector` |
+| `[11:8]` | `1=DMA`，`2=Matrix`，`3=Vector`，`4=Scalar Core` |
 | `[31:12]` | 0 |
 
-`RESET` 使所有 Engine 回到 `IDLE` 并清除错误。它不修改 Host DRAM，也不修改 Device SRAM。
+`RESET` 使 Scalar Core 和所有 Engine 回到 `IDLE`、清除错误并把所有权交回 Host。它不修改 Host DRAM，也不修改 Device SRAM。
 
 ## 4. Engine 通用寄存器
 
@@ -58,9 +60,10 @@ MMIO 是 Core 控制 DMA、Matrix 和 Vector 的唯一接口。第一版没有�
 
 | Engine | CONTROL | STATUS | ERROR |
 | --- | --- | --- | --- |
-| DMA | `0xFFFF1014` | `0xFFFF1018` | `0xFFFF101C` |
-| Matrix | `0xFFFF2040` | `0xFFFF2044` | `0xFFFF2048` |
-| Vector | `0xFFFF3024` | `0xFFFF3028` | `0xFFFF302C` |
+| DMA | `0xFFFF10F0` | `0xFFFF10F4` | `0xFFFF10F8` |
+| Matrix | `0xFFFF20F0` | `0xFFFF20F4` | `0xFFFF20F8` |
+| Vector | `0xFFFF30F0` | `0xFFFF30F4` | `0xFFFF30F8` |
+| Scalar Core | `0xFFFF40F0` | `0xFFFF40F4` | `0xFFFF40F8` |
 
 `CONTROL`：
 
@@ -97,7 +100,7 @@ ERROR --CLEAR--> IDLE
 - `BUSY` 或 `ERROR` 时写 `START` 被忽略。
 - `CLEAR` 只在 `DONE` 或 `ERROR` 时有效，效果是回到 `IDLE` 并清 `ERROR`。
 - `BUSY` 时写 `CLEAR` 或配置寄存器被忽略。
-- `START` 成功时锁存配置。之后修改配置不影响本次操作。
+- `START` 成功时锁存配置或 `DESC_ADDR`。之后修改不影响本次操作。
 - 同一 Engine 不支持排队。前一次没有 CLEAR 时可以直接用下一次合法 START 覆盖 `DONE`。
 
 ## 6. 错误码
@@ -111,6 +114,8 @@ ERROR --CLEAR--> IDLE
 | 4 | `MISALIGNED` | 地址或长度未对齐 |
 | 5 | `UNSUPPORTED` | v1 不支持的类型或操作 |
 | 6 | `OVERLAP` | 不允许的源目标重叠 |
+| 7 | `BAD_DESCRIPTOR` | descriptor 头、版本、类型或长度非法 |
+| 8 | `OWNERSHIP` | 非当前所有者尝试配置或启动 Engine |
 | 255 | `INTERNAL` | 实现内部错误 |
 
 进入 `ERROR` 时更新本 Engine 的 `ERROR`，同时更新 Global `LAST_ERROR`。
@@ -126,7 +131,7 @@ ERROR --CLEAR--> IDLE
 5. 若为 `ERROR`，读 `ERROR`。
 6. 需要释放状态时写 `CLEAR`。
 
-Core 不进入 FAULT。配置错误只表现为 Engine `ERROR`，Runtime 再把它变成返回值。
+Host Core 不进入 FAULT。配置错误只表现为 Engine `ERROR`，Runtime 再把它变成返回值。Scalar Core 自身 fault 则反映为 Scalar Core `ERROR`。
 
 ## 8. 明确不做
 

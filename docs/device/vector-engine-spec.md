@@ -30,32 +30,26 @@ Vector Engine 只对 Device SRAM 中已经就位的数据做逐元素运算。�
 - 其他操作的源区间和目标区间不得重叠。
 - 不支持跨步、mask、广播和向量寄存器。
 
-## 2. Core 如何调用
+## 2. Scalar Core 如何调用
 
-没有 Vector 机器指令。以 ReLU 为例，Core 执行：
+没有 Vector 机器指令。Scalar Core 先在 SRAM 构造 16 字 Vector descriptor，再执行：
 
 ```asm
 LUI   r12, 0xFFFF
 ORI   r12, r12, 0x3000      # VECTOR_BASE
 
-SW    rSrc,    0x00(r12)
-SW    r0,      0x04(r12)    # RELU 不使用 SRC1
-SW    rDst,    0x08(r12)
-SW    rLen,    0x0C(r12)
-SW    rType,   0x10(r12)    # 0=INT8, 1=INT32
-ADDI  r1, r0, 3
-SW    r1,      0x14(r12)    # OP=RELU
-
+FENCE
+SW    rDesc, 0x00(r12)      # DESC_ADDR
 ADDI  r1, r0, 1
-SW    r1, 0x24(r12)         # CONTROL.START
+SW    r1, 0xF0(r12)         # CONTROL.START
 
 .wait:
-LW    r2, 0x28(r12)         # STATUS
+LW    r2, 0xF4(r12)         # STATUS
 ADDI  r3, r0, 1
 BEQ   r2, r3, .wait
 ```
 
-Runtime 在调用前必须已经用 DMA 把输入放入 SRAM。
+Host Core 在启动 Scalar Core 前必须已经用 DMA 把输入放入 SRAM。
 
 ## 3. 寄存器
 
@@ -63,20 +57,12 @@ Runtime 在调用前必须已经用 DMA 把输入放入 SRAM。
 
 | 偏移 | 名称 | 复位 | 说明 |
 | --- | --- | --- | --- |
-| `0x00` | `SRC0_ADDR` | 0 | 第一源 SRAM 地址 |
-| `0x04` | `SRC1_ADDR` | 0 | 第二源 SRAM 地址 |
-| `0x08` | `DST_ADDR` | 0 | 目标 SRAM 地址 |
-| `0x0C` | `LENGTH` | 0 | 元素数量 |
-| `0x10` | `DATA_TYPE` | 0 | 输入类型 |
-| `0x14` | `OP` | 0 | 操作码 |
-| `0x18` | `MULTIPLIER` | 0 | 有符号乘数，仅 REQUANT |
-| `0x1C` | `RIGHT_SHIFT` | 0 | `0~31`，仅 REQUANT |
-| `0x20` | `OUT_ZERO_POINT` | 0 | 低 8 位为有符号 INT8 |
-| `0x24` | `CONTROL` | 0 | bit0=`START`，bit1=`CLEAR` |
-| `0x28` | `STATUS` | 0 | IDLE/BUSY/DONE/ERROR |
-| `0x2C` | `ERROR` | 0 | 错误码 |
+| `0x00` | `DESC_ADDR` | 0 | SRAM descriptor 地址 |
+| `0xF0` | `CONTROL` | 0 | bit0=`START`，bit1=`CLEAR` |
+| `0xF4` | `STATUS` | 0 | IDLE/BUSY/DONE/ERROR |
+| `0xF8` | `ERROR` | 0 | 错误码 |
 
-`START` 锁存全部配置。
+`START` 后 Engine 读取并锁存 `docs/device/descriptor-spec.md` 定义的 Vector descriptor。
 
 ## 4. 运算定义
 

@@ -32,10 +32,10 @@ SW    rDir,   0x0C(r12)     # DIRECTION
 SW    rFill,  0x10(r12)     # FILL_VALUE
 
 ADDI  r1, r0, 1
-SW    r1, 0x14(r12)         # CONTROL.START
+SW    r1, 0xF0(r12)         # CONTROL.START
 
 .wait:
-LW    r2, 0x18(r12)         # STATUS
+LW    r2, 0xF4(r12)         # STATUS
 ADDI  r3, r0, 1             # BUSY
 BEQ   r2, r3, .wait
 ```
@@ -53,9 +53,9 @@ BEQ   r2, r3, .wait
 | `0x08` | `BYTE_COUNT` | 0 | 传输字节数 |
 | `0x0C` | `DIRECTION` | 0 | `0=H2D`，`1=D2H`，`2=FILL` |
 | `0x10` | `FILL_VALUE` | 0 | FILL 使用的 32 位小端值 |
-| `0x14` | `CONTROL` | 0 | bit0=`START`，bit1=`CLEAR` |
-| `0x18` | `STATUS` | 0 | IDLE/BUSY/DONE/ERROR |
-| `0x1C` | `ERROR` | 0 | 错误码 |
+| `0xF0` | `CONTROL` | 0 | bit0=`START`，bit1=`CLEAR` |
+| `0xF4` | `STATUS` | 0 | IDLE/BUSY/DONE/ERROR |
+| `0xF8` | `ERROR` | 0 | 错误码 |
 
 `START` 时锁存上表前五项。BUSY 期间再写它们会被忽略。
 
@@ -89,6 +89,8 @@ BEQ   r2, r3, .wait
 | 地址或长度未对齐 | `MISALIGNED` |
 
 DMA 错误不会让 Core 进入 FAULT。Core 读取 `ERROR` 后决定是否 `CLEAR`。
+
+Scalar Core BUSY 时 DMA 所有权不属于 Host，Host 启动 DMA 返回 `OWNERSHIP`。Scalar Core v1 不能配置 DMA。
 
 ## 6. 明确不做
 

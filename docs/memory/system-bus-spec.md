@@ -23,10 +23,13 @@ SystemBus 是 LoongRisc Core、DMA 和系统从设备之间的唯一访问通路
 | DMA MMIO | `0xFFFF1000` ~ `0xFFFF10FF` |
 | Matrix MMIO | `0xFFFF2000` ~ `0xFFFF20FF` |
 | Vector MMIO | `0xFFFF3000` ~ `0xFFFF30FF` |
+| Scalar Core Control | `0xFFFF4000` ~ `0xFFFF40FF` |
 
 其余地址，包括 `DRAM_SIZE ~ 0xFFFEFFFF` 和 MMIO 窗口中的空洞，统一返回 `UNMAPPED`。
 
 DMA 只能路由到 Host DRAM。DMA 访问 MMIO 属于非法事务，返回 `PROHIBITED`。
+
+Device Scalar Core 不属于 SystemBus Master。它使用 Device 本地总线访问 SRAM 和 M/V MMIO，不能访问 Host DRAM。
 
 ## 3. 事务
 

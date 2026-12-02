@@ -105,7 +105,22 @@ sim/
 - 手写 LoongRisc `SW/LW/BEQ` 程序可配置并等待 DMA。
 - 错误不会破坏 MMIO 之外的状态。
 
-## 7. Phase 5：Vector Engine
+## 7. Phase 5：Device Scalar Core
+
+任务：
+
+- 实现 `LR32S 1.0` 的 16 GPR、取指、执行和 Fault。
+- 实现 Host 可见的 ENTRY/STACK/ARG/START/STATUS。
+- 实现 Scalar 本地 SRAM 和 M/V MMIO 地址路由。
+- 实现 Scalar/M/V 的 SRAM stall 与所有权规则。
+
+验收：
+
+- Host 可上传一段 LR32S 程序并启动。
+- 参数、栈、HALT exit code 和 fault 都正确。
+- Scalar BUSY 时 Host DMA/MV 启动被拒绝。
+
+## 8. Phase 6：Descriptor 与 Vector Engine
 
 实现顺序以 `docs/device/vector-engine-spec.md` 为准：
 
@@ -117,6 +132,7 @@ sim/
 任务：
 
 - 单 lane、逐元素推进。
+- 实现并校验 16 字 Vector descriptor。
 - INT8 饱和。
 - INT32→INT8 requant 使用 64 位中间值。
 
@@ -125,7 +141,7 @@ sim/
 - 每个 op 覆盖 INT8/INT32 合法组合。
 - 覆盖饱和、原地 RELU、越界和重叠错误。
 
-## 8. Phase 6：Matrix Engine
+## 9. Phase 7：Matrix Engine
 
 实现顺序以 `docs/device/matrix-engine-spec.md` 为准：
 
@@ -136,6 +152,7 @@ sim/
 任务：
 
 - 四重循环参考实现。
+- 实现并校验 20 字 Matrix descriptor。
 - 每 tick 一个 MAC 或确定性的简化功能执行。
 - 检查 shape、SRAM 范围和输入输出重叠。
 
@@ -144,27 +161,28 @@ sim/
 - 与 CPU 参考矩阵乘结果逐元素一致。
 - 覆盖 zero point、requant、饱和和错误路径。
 
-## 9. Phase 7：端到端仿真程序
+## 10. Phase 8：端到端仿真程序
 
 固定工作负载：
 
-`H2D(A) -> H2D(B) -> BMM(INT32) -> REQUANT -> RELU -> D2H(C)`
+`H2D(kernel/A/B) -> Scalar START -> BMM -> REQUANT -> RELU -> Scalar HALT -> D2H(C)`
 
 实现两种测试入口：
 
-1. 测试代码直接调用 MMIO 接口。
-2. 手写 LoongRisc 机器码执行 MMIO `SW/LW/BEQ`。
+1. 手写 Host LR32I 机器码上传并启动 kernel。
+2. 手写 LR32S kernel 构造 descriptor 并驱动 M/V。
 
 验收：
 
-- 两条路径得到完全相同的 SRAM 中间值和 Host 输出。
-- trace 能显示 Core 指令、Bus 路由、MMIO 写入和 Engine 状态。
+- Host/Scalar 所有权、SRAM stall 和 descriptor 校验正确。
+- trace 能显示两条指令流、MMIO、descriptor 和 Engine 状态。
 
-## 10. Phase 8：Runtime
+## 11. Phase 9：Host Runtime 与 Device Runtime
 
 阶段 A：
 
-- 使用 volatile MMIO 实现 `lrDmaH2D/lrBmm/lrVector*/lrDmaD2H`。
+- Host：实现 `lrDmaH2D/lrLoadKernel/lrLaunchKernel/lrDmaD2H`。
+- Device：实现 descriptor builder 与 `lrDeviceBmm/lrDeviceVector`。
 - 在 Host 环境或交叉编译环境中验证 API 和寄存器写入序列。
 
 阶段 B：
@@ -178,13 +196,13 @@ sim/
 - 用户代码不直接写 MMIO。
 - Runtime 产生的行为与手写 MMIO 黄金测试一致。
 
-## 11. Phase 9：编译器 builtin
+## 12. Phase 10：编译器与 LR32S 工具链
 
 任务：
 
-- Clang 注册 DMA/Matrix/Vector builtin。
-- Lower 到目标 intrinsic。
-- LoongRisc 后端展开成 MMIO 配置、trigger、polling。
+- 增加 LR32S 子目标、16 GPR 与 Device ABI。
+- Host builtin：DMA/Scalar 启动。
+- Device builtin：descriptor START/polling/HALT。
 - 保证 volatile 和内存副作用。
 
 验收：
@@ -193,20 +211,22 @@ sim/
 - 用户 API 不变，只切换 Runtime 内部实现。
 - 编译输出可在仿真器运行端到端案例。
 
-## 12. Phase 10：RTL
+## 13. Phase 11：RTL
 
 按仿真器模块顺序实现：
 
 1. MMIO/Global 状态
 2. SRAM
 3. DMA
-4. Vector
-5. Matrix
-6. 总线集成
+4. Scalar Core
+5. Descriptor fetch
+6. Vector
+7. Matrix
+8. 总线集成
 
 每个 RTL 模块必须对照同一组仿真器测试向量，不先做性能优化。
 
-## 13. 暂缓功能
+## 14. 暂缓功能
 
 以下功能放到 v1 全链路跑通之后：
 

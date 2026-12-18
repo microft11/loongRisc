@@ -26,7 +26,7 @@ LoongRisc 仿真器开发仓库。
 ## 代码结构
 
 - `sim/`：仿真器代码（按模块拆分，`.h/.cc` 同目录，分层 CMake）
-- `test/`：基于 gtest 的指令级单元测试
+- `sim/test/`：仿真器测试。`sim_ut.cc` 覆盖指令、总线、存储和各 Engine，`e2e_ut.cc` 覆盖端到端闭环
 
 ## clangd
 

@@ -22,10 +22,10 @@ public:
   bool step(bool trace = false);
   void run(std::size_t maxSteps, bool trace = false);
 
-  CpuState& state() {
+  HostCore& state() {
     return state_;
   }
-  const CpuState& state() const {
+  const HostCore& state() const {
     return state_;
   }
   SystemBus& bus() {
@@ -45,7 +45,7 @@ private:
   DeviceSram sram_;
   AcceleratorDevice device_;
   SystemBus bus_;
-  CpuState state_;
+  HostCore state_;
 };
 
 } // namespace loongrisc

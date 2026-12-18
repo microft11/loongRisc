@@ -24,9 +24,9 @@ enum class FaultCause : std::uint8_t {
   BusFault = 10,
 };
 
-class CpuState {
+class HostCore {
 public:
-  explicit CpuState(SystemBus& bus);
+  explicit HostCore(SystemBus& bus);
 
   std::uint32_t readReg(std::uint8_t idx) const;
   void writeReg(std::uint8_t idx, std::uint32_t value);

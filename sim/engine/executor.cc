@@ -1,11 +1,12 @@
 #include "engine/executor.h"
 
 #include <cstdint>
-#include <iostream>
+
+#include "device/trace.h"
 
 namespace loongrisc {
 namespace {
-std::uint32_t addressOf(const CpuState& state, std::uint8_t rs,
+std::uint32_t addressOf(const HostCore& state, std::uint8_t rs,
                         std::uint16_t imm16) {
   return state.readReg(rs) + static_cast<std::uint32_t>(signExtend16(imm16));
 }
@@ -60,19 +61,23 @@ bool Simulator::step(bool trace) {
   if (state_.status != CoreStatus::Running) {
     return false;
   }
+  device_.setTrace(trace);
   if ((state_.pc & 3U) != 0U) {
     state_.fault(FaultCause::InstructionMisaligned, state_.pc, state_.pc);
+    device_.setTrace(false);
     return false;
   }
   const BusResponse fetched = bus_.access(BusRequest{
       SystemBus::kCoreInstruction, state_.pc, BusSize::Word, false, 0});
   if (fetched.status != BusStatus::Ok) {
     state_.fault(faultFor(fetched.status, false, true), state_.pc, state_.pc);
+    device_.setTrace(false);
     return false;
   }
   const std::uint32_t raw = fetched.data;
   const bool retired = execute(decode(raw), trace);
   device_.tick();
+  device_.setTrace(false);
   return retired;
 }
 
@@ -89,8 +94,8 @@ bool Simulator::execute(const DecodedInstruction& insn, bool trace) {
   const std::uint32_t pc = state_.pc;
   std::uint32_t nextPc = pc + 4U;
   if (trace) {
-    std::cout << "PC=0x" << std::hex << pc << " OP=" << opToString(insn.op)
-              << " RAW=0x" << insn.raw << std::dec << "\n";
+    tracef("HOST PC=0x%08x OP=%s RAW=0x%08x\n", pc, opToString(insn.op).c_str(),
+           insn.raw);
   }
   if (insn.op == Op::kIllegal) {
     state_.fault(FaultCause::IllegalInstruction, pc, 0);

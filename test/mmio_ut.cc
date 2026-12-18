@@ -55,33 +55,33 @@ TEST(MmioStatus, StartClearAndIllegalConfig) {
             loongrisc::BusStatus::Ok);
   EXPECT_EQ(writeWord(bus, 0xFFFF1008U, 4U).status, loongrisc::BusStatus::Ok);
   EXPECT_EQ(writeWord(bus, 0xFFFF100CU, 2U).status, loongrisc::BusStatus::Ok);
-  EXPECT_EQ(writeWord(bus, 0xFFFF1014U, 1U).status, loongrisc::BusStatus::Ok);
-  EXPECT_EQ(readWord(bus, 0xFFFF1018U).data,
+  EXPECT_EQ(writeWord(bus, 0xFFFF10F0U, 1U).status, loongrisc::BusStatus::Ok);
+  EXPECT_EQ(readWord(bus, 0xFFFF10F4U).data,
             static_cast<std::uint32_t>(loongrisc::EngineState::Busy));
   EXPECT_EQ(writeWord(bus, 0xFFFF1000U, 99U).status, loongrisc::BusStatus::Ok);
   EXPECT_EQ(readWord(bus, 0xFFFF1000U).data, 0U);
 
   device.tick();
-  EXPECT_EQ(readWord(bus, 0xFFFF1018U).data,
+  EXPECT_EQ(readWord(bus, 0xFFFF10F4U).data,
             static_cast<std::uint32_t>(loongrisc::EngineState::Done));
   EXPECT_EQ(readWord(bus, 0xFFFF000CU).data,
             static_cast<std::uint32_t>(loongrisc::EngineState::Done));
-  writeWord(bus, 0xFFFF1014U, 2U);
-  EXPECT_EQ(readWord(bus, 0xFFFF1018U).data,
+  writeWord(bus, 0xFFFF10F0U, 2U);
+  EXPECT_EQ(readWord(bus, 0xFFFF10F4U).data,
             static_cast<std::uint32_t>(loongrisc::EngineState::Idle));
 
-  writeWord(bus, 0xFFFF2040U, 0x5U);
-  EXPECT_EQ(readWord(bus, 0xFFFF2044U).data,
+  writeWord(bus, 0xFFFF20F0U, 0x5U);
+  EXPECT_EQ(readWord(bus, 0xFFFF20F4U).data,
             static_cast<std::uint32_t>(loongrisc::EngineState::Error));
-  EXPECT_EQ(readWord(bus, 0xFFFF2048U).data,
+  EXPECT_EQ(readWord(bus, 0xFFFF20F8U).data,
             static_cast<std::uint32_t>(loongrisc::EngineError::BadConfig));
   EXPECT_EQ(readWord(bus, 0xFFFF0010U).data, 1U | (2U << 8U));
-  writeWord(bus, 0xFFFF2040U, 1U);
-  EXPECT_EQ(readWord(bus, 0xFFFF2044U).data,
+  writeWord(bus, 0xFFFF20F0U, 1U);
+  EXPECT_EQ(readWord(bus, 0xFFFF20F4U).data,
             static_cast<std::uint32_t>(loongrisc::EngineState::Error));
 
   writeWord(bus, 0xFFFF0014U, 1U);
-  EXPECT_EQ(readWord(bus, 0xFFFF2044U).data,
+  EXPECT_EQ(readWord(bus, 0xFFFF20F4U).data,
             static_cast<std::uint32_t>(loongrisc::EngineState::Idle));
   EXPECT_EQ(readWord(bus, 0xFFFF0010U).data, 0U);
   std::uint32_t word = 0;

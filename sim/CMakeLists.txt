@@ -5,3 +5,7 @@ add_subdirectory(core)
 add_subdirectory(isa)
 add_subdirectory(engine)
 add_subdirectory(app)
+
+if(BUILD_TESTING)
+    add_subdirectory(test)
+endif()

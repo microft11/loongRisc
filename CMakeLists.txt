@@ -25,9 +25,5 @@ else()
     message(WARNING "clang-format not found: format targets are unavailable")
 endif()
 
-add_subdirectory(sim)
-
 include(CTest)
-if(BUILD_TESTING)
-    add_subdirectory(test)
-endif()
+add_subdirectory(sim)

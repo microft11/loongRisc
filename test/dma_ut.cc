@@ -36,7 +36,7 @@ void configureDma(loongrisc::SystemBus& bus, std::uint32_t host,
   writeWord(bus, 0xFFFF1008U, bytes);
   writeWord(bus, 0xFFFF100CU, direction);
   writeWord(bus, 0xFFFF1010U, fill);
-  writeWord(bus, 0xFFFF1014U, 1U);
+  writeWord(bus, 0xFFFF10F0U, 1U);
 }
 } // namespace
 
@@ -45,7 +45,7 @@ TEST(DmaEngine, FillThenRoundTripOneWordPerTick) {
   ASSERT_EQ(writeWord(sim.bus(), 0x200, 0x89ABCDEFU).status,
             loongrisc::BusStatus::Ok);
   configureDma(sim.bus(), 0, 0x40, 8U, 2U, 0x11223344U);
-  EXPECT_EQ(readWord(sim.bus(), 0xFFFF1018U).data,
+  EXPECT_EQ(readWord(sim.bus(), 0xFFFF10F4U).data,
             static_cast<std::uint32_t>(loongrisc::EngineState::Busy));
   sim.device().tick();
   std::uint32_t first = 0;
@@ -54,11 +54,11 @@ TEST(DmaEngine, FillThenRoundTripOneWordPerTick) {
   EXPECT_EQ(sim.sram().readWord(0x44, &second), loongrisc::SramStatus::Ok);
   EXPECT_EQ(first, 0x11223344U);
   EXPECT_EQ(second, 0U);
-  writeWord(sim.bus(), 0xFFFF1014U, 1U);
+  writeWord(sim.bus(), 0xFFFF10F0U, 1U);
   sim.device().tick();
   EXPECT_EQ(sim.sram().readWord(0x44, &second), loongrisc::SramStatus::Ok);
   EXPECT_EQ(second, 0x11223344U);
-  EXPECT_EQ(readWord(sim.bus(), 0xFFFF1018U).data,
+  EXPECT_EQ(readWord(sim.bus(), 0xFFFF10F4U).data,
             static_cast<std::uint32_t>(loongrisc::EngineState::Done));
 
   configureDma(sim.bus(), 0x200, 0x80, 4U, 0U, 0U);
@@ -77,9 +77,9 @@ TEST(DmaEngine, RejectsBadRangeWithoutPartialWrite) {
   ASSERT_EQ(writeWord(sim.bus(), 0x20, 0x55667788U).status,
             loongrisc::BusStatus::Ok);
   configureDma(sim.bus(), 0x20, 0x10, 2U, 0U, 0U);
-  EXPECT_EQ(readWord(sim.bus(), 0xFFFF1018U).data,
+  EXPECT_EQ(readWord(sim.bus(), 0xFFFF10F4U).data,
             static_cast<std::uint32_t>(loongrisc::EngineState::Error));
-  EXPECT_EQ(readWord(sim.bus(), 0xFFFF101CU).data,
+  EXPECT_EQ(readWord(sim.bus(), 0xFFFF10F8U).data,
             static_cast<std::uint32_t>(loongrisc::EngineError::Misaligned));
   std::uint32_t sramWord = 0;
   EXPECT_EQ(sim.sram().readWord(0x10, &sramWord), loongrisc::SramStatus::Ok);
@@ -104,8 +104,8 @@ TEST(DmaEngine, CpuProgramConfiguresAndWaits) {
       encodeI(0x07, 12, 4, 8),
       encodeI(0x07, 12, 5, 12),
       encodeI(0x01, 0, 6, 1),
-      encodeI(0x07, 12, 6, 0x14),
-      encodeI(0x06, 12, 7, 0x18),
+      encodeI(0x07, 12, 6, 0xF0),
+      encodeI(0x06, 12, 7, 0xF4),
       encodeI(0x01, 0, 8, 1),
       encodeI(0x09, 7, 8, 0xFFFD),
       halt(),

@@ -28,6 +28,8 @@ enum class EngineError : std::uint32_t {
   Overlap = 6,
   BadDescriptor = 7,
   Ownership = 8,
+  Breakpoint = 9,
+  AccessFault = 10,
   Internal = 255,
 };
 

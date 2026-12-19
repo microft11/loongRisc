@@ -26,4 +26,4 @@ else()
 endif()
 
 include(CTest)
-add_subdirectory(sim)
+add_subdirectory(simulator)

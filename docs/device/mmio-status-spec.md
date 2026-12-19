@@ -116,9 +116,11 @@ ERROR --CLEAR--> IDLE
 | 6 | `OVERLAP` | 不允许的源目标重叠 |
 | 7 | `BAD_DESCRIPTOR` | descriptor 头、版本、类型或长度非法 |
 | 8 | `OWNERSHIP` | 非当前所有者尝试配置或启动 Engine |
+| 9 | `BREAKPOINT` | Scalar Core 执行 `EBREAK` |
+| 10 | `ACCESS_FAULT` | Scalar Core 访问不允许的地址或取指越界 |
 | 255 | `INTERNAL` | 实现内部错误 |
 
-进入 `ERROR` 时更新本 Engine 的 `ERROR`，同时更新 Global `LAST_ERROR`。
+进入 `ERROR` 时更新本 Engine 的 `ERROR`，同时更新 Global `LAST_ERROR`。Scalar Core 的错误使用 `LAST_ERROR[11:8]=4`；详细 `faultPc/faultCause/faultAddress` 见 Scalar Core 规范。
 
 ## 7. Core 交互顺序
 

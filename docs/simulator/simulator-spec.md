@@ -30,7 +30,7 @@ class AcceleratorDevice {
 };
 ```
 
-`HostCore` 不持有内存容器，所有取指和数据访存都通过 `SystemBus`；`HostMemory` 归 `Simulator` 所有。`sim/image/` 提供镜像解码，把原始 bin 或 ELF32 转成带加载地址的段，再由 `Simulator::loadImage` 经总线写入 Host DRAM 并设置入口 PC。
+`HostCore` 不持有内存容器，所有取指和数据访存都通过 `SystemBus`；`HostMemory` 归 `Simulator` 所有。`simulator/image/` 提供镜像解码，把原始 bin 或 ELF32 转成带加载地址的段，再由 `Simulator::loadImage` 经总线写入 Host DRAM 并设置入口 PC。
 
 ## 3. Core ISA 执行
 
@@ -102,6 +102,38 @@ void tick();
 - Host polling 循环会持续执行 `LW STATUS`，因此 Device 可推进并最终 DONE。
 
 相同初始状态必须得到确定性结果。
+
+### 7.1 性能时序模型
+
+默认 `TimingConfig::enabled=false`，保留上面的功能时间模型。开启后进入确定性的可配置性能模型，不逐周期对齐 RTL，但所有周期值由统一公式计算。
+
+配置项（`simulator/timing/timing.h`）：
+
+| 字段 | 含义 | 默认值 |
+| --- | --- | --- |
+| `hostIssueCycles` | 每条 Host 指令固定发射周期，最小按 1 计 | 1 |
+| `hostFetchCycles` | 每条 Host 指令取指周期 | 1 |
+| `hostLoadStoreCycles` | Host Load/Store 固定开销 | 1 |
+| `dramLatencyCycles` | Host 访问 DRAM 以及 DMA H2D/D2H 每拍附带的 DRAM 延迟 | 8 |
+| `mmioLatencyCycles` | Host 访问 MMIO 的额外延迟 | 4 |
+| `busContentionCycles` | DMA BUSY 时 Host 每次 DRAM 事务增加的仲裁等待 | 2 |
+| `dmaWordCycles` | DMA 每搬运一个 32 位字之间的周期 | 1 |
+| `scalarInstructionCycles` | Scalar 每条指令周期 | 1 |
+| `matrixMacCycles` | Matrix 每个 MAC 周期 | 4 |
+| `vectorElementCycles` | Vector 每个元素周期 | 1 |
+| `engineStartCycles` | Engine START 后到第一次操作的启动周期 | 4 |
+
+计算规则：
+
+- Host 单条指令基础周期 = `max(1, hostIssueCycles) + hostFetchCycles`。
+- DMA BUSY 时，Host 取指增加一次 `busContentionCycles`；Host 访问 DRAM 的 Load/Store 再增加一次；MMIO 访问不受 DMA 仲裁影响。
+- Host Load/Store 周期：DRAM 访问增加 `hostLoadStoreCycles + dramLatencyCycles`，MMIO 访问增加 `hostLoadStoreCycles + mmioLatencyCycles`。
+- 指令执行完功能副作用后，`Simulator` 推进对应数量的全局周期；每个周期调用一次 `AcceleratorDevice::tickTimed`。
+- 每个 Engine 在 START 后先等待 `engineStartCycles`。之后按自己的周期调用功能 `tick()`：DMA 周期为 `max(1, dmaWordCycles) + (direction != FILL ? dramLatencyCycles : 0)`，Scalar 为 `max(1, scalarInstructionCycles)`，Matrix 为 `max(1, matrixMacCycles)`，Vector 为 `max(1, vectorElementCycles)`。
+- Engine BUSY 期间每个周期都被计为对应 busy；Scalar 被 M/V stall 的周期同样计入 Scalar busy。
+- `TimingStats::cycles` 是总周期；`host*` 是 Host 周期分解，`*BusyCycles` 是总周期内的并行占用，不能再叠加到总周期上。
+
+`Simulator` 提供 `setTiming/timing/timingStats/resetTimingStats/cycles/advanceCycles`。C API 对应 `lrSimDefaultTimingConfig/lrSimSetTiming/lrSimGetTiming/lrSimGetTimingStats/lrSimResetTimingStats/lrSimAdvanceCycles`，`lrSimTick` 和阻塞式 DMA 辅助接口在开启 timing 后会按周期推进。命令行 `loongrisc_sim --timing` 使用默认配置并在结束时打印周期统计。
 
 ## 8. Host/Scalar 程序与仿真器
 
@@ -185,7 +217,7 @@ void tick();
 
 ## 13. C API
 
-仿真器通过 `sim/capi/loongrisc_sim.h` 暴露 C ABI，供 Runtime 用例、测试平台和外部调试工具直接驱动仿真器。
+仿真器通过 `simulator/capi/loongrisc_sim.h` 暴露 C ABI，供 Runtime 用例、测试平台和外部调试工具直接驱动仿真器。
 
 接口分组：
 

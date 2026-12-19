@@ -21,7 +21,11 @@ std::uint32_t branchTarget(std::uint32_t pc, std::uint16_t imm16) {
 } // namespace
 
 Simulator::Simulator(std::size_t memoryBytes)
-    : dram_(memoryBytes), device_(sram_, dram_), bus_(dram_), state_(bus_) {
+    : Simulator(memoryBytes, DeviceSram::kDefaultBytes) {}
+
+Simulator::Simulator(std::size_t memoryBytes, std::size_t sramBytes)
+    : dram_(memoryBytes), sram_(sramBytes), device_(sram_, dram_), bus_(dram_),
+      state_(bus_) {
   bus_.attach(device_);
 }
 
@@ -55,6 +59,48 @@ void Simulator::loadProgramWords(const std::vector<std::uint32_t>& words,
   }
   state_.pc = baseAddr;
   state_.status = CoreStatus::Running;
+}
+
+bool Simulator::loadImage(const ProgramImage& image) {
+  for (const MemorySegment& segment : image.segments) {
+    std::uint32_t addr = segment.address;
+    std::size_t index = 0;
+    while (index < segment.bytes.size()) {
+      const std::size_t remaining = segment.bytes.size() - index;
+      BusSize size = BusSize::Byte;
+      std::uint32_t value = segment.bytes[index];
+      if ((addr & 3U) == 0U && remaining >= 4U) {
+        size = BusSize::Word;
+        value = static_cast<std::uint32_t>(segment.bytes[index]) |
+                (static_cast<std::uint32_t>(segment.bytes[index + 1U]) << 8U) |
+                (static_cast<std::uint32_t>(segment.bytes[index + 2U]) << 16U) |
+                (static_cast<std::uint32_t>(segment.bytes[index + 3U]) << 24U);
+      } else if ((addr & 1U) == 0U && remaining >= 2U) {
+        size = BusSize::Half;
+        value = static_cast<std::uint32_t>(segment.bytes[index]) |
+                (static_cast<std::uint32_t>(segment.bytes[index + 1U]) << 8U);
+      }
+      const BusResponse response = bus_.access(
+          BusRequest{SystemBus::kCoreData, addr, size, true, value});
+      if (response.status != BusStatus::Ok) {
+        state_.fault(faultFor(response.status, true, false), image.entry, addr);
+        return false;
+      }
+      const auto width = static_cast<std::uint32_t>(size);
+      addr += width;
+      index += width;
+    }
+  }
+  if ((image.entry & 3U) != 0U) {
+    state_.fault(FaultCause::InstructionMisaligned, image.entry, image.entry);
+    return false;
+  }
+  state_.pc = image.entry;
+  state_.status = CoreStatus::Running;
+  state_.faultCause = FaultCause::None;
+  state_.faultPc = 0;
+  state_.faultAddress = 0;
+  return true;
 }
 
 bool Simulator::step(bool trace) {

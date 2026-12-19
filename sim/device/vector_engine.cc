@@ -124,7 +124,10 @@ MmioResponse VectorEngine::access(std::uint32_t offset, bool write,
     return response;
   }
   if (offset == 0x00) {
-    descAddr_ = data;
+    // 非当前所有者写配置寄存器被拒绝，不改变已锁存的配置和状态。
+    if (scalarBusy == fromScalar) {
+      descAddr_ = data;
+    }
     return response;
   }
   if (offset != 0xF0) {

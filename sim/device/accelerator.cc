@@ -130,6 +130,7 @@ MmioResponse AcceleratorDevice::access(std::uint32_t addr, std::uint32_t width,
     } else {
       ScalarCore::Io io{&sram_, nullptr, nullptr, nullptr, trace_};
       scalar_.write(offset, data, io);
+      observe(4U, scalar_.state(), scalar_.error());
     }
     return response;
   }
@@ -194,6 +195,7 @@ void AcceleratorDevice::tick() {
       },
       this, trace_};
   scalar_.step(io);
+  observe(4U, scalar_.state(), scalar_.error());
 }
 
 } // namespace loongrisc

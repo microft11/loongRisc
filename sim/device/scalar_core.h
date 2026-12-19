@@ -35,6 +35,15 @@ public:
   std::uint32_t exitCode() const {
     return exitCode_;
   }
+  std::uint32_t faultPc() const {
+    return faultPc_;
+  }
+  std::uint32_t faultCause() const {
+    return faultCause_;
+  }
+  std::uint32_t faultAddress() const {
+    return faultAddress_;
+  }
   std::uint32_t read(std::uint32_t offset) const;
   void write(std::uint32_t offset, std::uint32_t data, const Io& io);
   void step(const Io& io);
@@ -44,7 +53,8 @@ private:
             std::uint32_t* value);
   bool store(const Io& io, std::uint32_t addr, std::uint32_t width,
              std::uint32_t value);
-  void fail(std::uint32_t cause, std::uint32_t pc, std::uint32_t address);
+  void fail(std::uint32_t faultCause, std::uint32_t error, std::uint32_t pc,
+            std::uint32_t address);
 
   std::array<std::uint32_t, 16> regs_{};
   std::uint32_t pc_ = 0;
@@ -54,6 +64,9 @@ private:
   std::uint32_t codeBase_ = 0;
   std::uint32_t codeBytes_ = 0;
   std::uint32_t exitCode_ = 0;
+  std::uint32_t faultPc_ = 0;
+  std::uint32_t faultCause_ = 0;
+  std::uint32_t faultAddress_ = 0;
   EngineState state_ = EngineState::Idle;
   std::uint32_t error_ = 0;
 };

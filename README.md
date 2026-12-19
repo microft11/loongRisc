@@ -26,8 +26,9 @@ LoongRisc 仿真器开发仓库。
 
 ## 代码结构
 
-- `sim/`：仿真器代码（按模块拆分，`.h/.cc` 同目录，分层 CMake）
-- `sim/test/`：仿真器测试。`sim_ut.cc` 覆盖指令、总线、存储和各 Engine，`e2e_ut.cc` 覆盖端到端闭环
+- `simulator/`：仿真器代码（按模块拆分，`.h/.cc` 同目录，分层 CMake）
+- `simulator/test/`：仿真器测试。`sim_ut.cc` 覆盖指令、总线、存储和各 Engine，`e2e_ut.cc` 覆盖端到端闭环
+- `simulator/timing/`：可配置性能时序模型
 
 ## clangd
 
@@ -38,15 +39,15 @@ LoongRisc 仿真器开发仓库。
 `loongrisc_sim` 接受小端原始 bin，或 ELF32 可执行文件。bin 默认从地址 0 开始执行；ELF 按程序头加载，并从 `e_entry` 进入。
 
 ```bash
-./build/sim/app/loongrisc_sim program.bin --trace
-./build/sim/app/loongrisc_sim program.elf --steps 100000 --dump 0x0:64
+./build/simulator/app/loongrisc_sim program.bin --trace
+./build/simulator/app/loongrisc_sim program.elf --steps 100000 --timing --dump 0x0:64
 ```
 
 `--base` 只用于原始 bin。停在 `HALT` 时进程返回 0，并打印 PC 和寄存器。
 
 ## C API
 
-公开头文件为 `sim/capi/loongrisc_sim.h`，提供 C ABI，便于 Runtime 用例或 Host 端测试直接驱动仿真器。
+公开头文件为 `simulator/capi/loongrisc_sim.h`，提供 C ABI，便于 Runtime 用例或 Host 端测试直接驱动仿真器。
 
 ```c
 #include <stdint.h>
@@ -90,6 +91,22 @@ int main(void) {
 - Device 辅助：`lrSimDeviceReset`、`lrSimDmaCopyToSram/lrSimDmaCopyFromSram/lrSimDmaFillSram`
 
 CMake 目标为 `loongrisc_capi`。C 代码调用时用 C++ 链接器链接静态库即可。
+
+### 性能时序模型
+
+默认保持功能仿真。通过 `lrSimDefaultTimingConfig` + `lrSimSetTiming` 或命令行 `--timing` 开启后，可按配置统计 Host、总线仲裁、存储和 Device Engine 周期：
+
+```c
+lrSimTimingConfig timing;
+lrSimDefaultTimingConfig(&timing);
+timing.enabled = 1U;
+lrSimSetTiming(sim, &timing);
+lrSimRun(sim, 100000U, 0);
+lrSimTimingStats stats;
+lrSimGetTimingStats(sim, &stats);
+```
+
+周期字段和计算规则见 `docs/simulator/simulator-spec.md` 第 7.1 节。
 
 ## 运行测试
 

@@ -2,6 +2,7 @@
 
 本文件定义 LoongRisc 的编译器侧约束。
 ISA 语义以 `docs/isa/isa-spec.md` 为准。
+LLVM 精简、builtin 前端/后端转换与分阶段里程碑见 `docs/compiler/llvm-plan.md`。
 
 ## 1. 适用范围
 

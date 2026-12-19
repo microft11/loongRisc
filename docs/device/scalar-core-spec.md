@@ -46,7 +46,7 @@ LR32S 复用 LR32I 1.1 的编码和语义，但只允许 `r0`~`r15`；编码中�
 
 不实现 `ECALL`、LR32DIV、特权级、中断或异常向量。
 
-Fault 语义复用 Host Core：记录 `faultPc/faultCause/faultAddress` 并停止。Fault 会反映到 Scalar Core 的 Host 可见 `STATUS/ERROR`。
+Fault 语义复用 Host Core：记录 `faultPc/faultCause/faultAddress` 并停止。`faultCause` 使用 LR32I 的原因码（非法指令、未对齐、访问错误、`ECALL`、`EBREAK`）。Fault 会反映到 Scalar Core 的 Host 可见 `STATUS/ERROR`，并通过 `FAULT_PC/FAULT_CAUSE/FAULT_ADDR` 暴露诊断信息。
 
 ## 3. Scalar Core 地址空间
 
@@ -71,6 +71,9 @@ Host 可见基地址 `0xFFFF4000`：
 | `0x18` | `CODE_BASE` | 可执行 SRAM 区起点 |
 | `0x1C` | `CODE_BYTES` | 可执行区长度，4 字节倍数 |
 | `0x20` | `EXIT_CODE` | HALT 时保存 `r1` |
+| `0x24` | `FAULT_PC` | 最近一次 fault 的 PC |
+| `0x28` | `FAULT_CAUSE` | 最近一次 fault 的 `faultCause`，无 fault 时为 0 |
+| `0x2C` | `FAULT_ADDR` | 最近一次 fault 的相关地址 |
 | `0xF0` | `CONTROL` | START/CLEAR |
 | `0xF4` | `STATUS` | IDLE/BUSY/DONE/ERROR |
 | `0xF8` | `ERROR` | Scalar fault/配置错误 |
@@ -108,14 +111,16 @@ START 时：
 发生 fault 时：
 
 - 状态变为 ERROR
-- `ERROR` 保存 Scalar 错误码
+- `ERROR` 保存 Scalar 错误码：非法或不支持的指令为 `UNSUPPORTED`，未对齐为 `MISALIGNED`，`EBREAK` 为 `BREAKPOINT`，访问不允许的地址为 `ACCESS_FAULT`
+- `FAULT_PC/FAULT_CAUSE/FAULT_ADDR` 记录 `faultPc/faultCause/faultAddress`
+- Global `LAST_ERROR` 记录 `ERROR | (4 << 8)`
 
 ## 6. Device 所有权
 
 Scalar Core BUSY 期间：
 
 - Matrix/Vector 的控制权属于 Scalar Core。
-- Host 对 Matrix/Vector 配置和 START 的写入被拒绝。
+- Host 对 Matrix/Vector 配置寄存器的写入被忽略，不改变已有配置；Host 对 M/V 写 `CONTROL.START` 返回 `OWNERSHIP` 并进入 ERROR。
 - Host 不得启动 DMA，避免 DMA 与 kernel 争用 SRAM。
 - Host 只允许读取状态和执行全局 RESET。
 

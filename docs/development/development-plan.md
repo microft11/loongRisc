@@ -198,6 +198,8 @@ sim/
 
 ## 12. Phase 10：编译器与 LR32S 工具链
 
+详细路线、LLVM 精简清单、builtin 管线与验收矩阵见 `docs/compiler/llvm-plan.md`。
+
 任务：
 
 - 增加 LR32S 子目标、16 GPR 与 Device ABI。

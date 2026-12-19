@@ -5,6 +5,7 @@
 - `docs/isa/isa-spec.md`：ISA 架构与行为规范
 - `docs/isa/encoding-table.md`：指令编码总表
 - `docs/compiler/compiler-spec.md`：编译器与后端规范
+- `docs/compiler/llvm-plan.md`：LLVM 精简、builtin 前端与后端实现计划
 - `docs/simulator/simulator-spec.md`：仿真器设计与实现规范
 - `docs/memory/host-dram-spec.md`：Host DRAM 能力与交互规范
 - `docs/memory/system-bus-spec.md`：SystemBus 能力与约束

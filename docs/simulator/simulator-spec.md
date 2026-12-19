@@ -12,15 +12,17 @@
 ## 2. 系统对象
 
 ```cpp
-class System {
-    HostCore hostCore;
-    SystemBus bus;
+class Simulator {
     HostMemory dram;
+    DeviceSram sram;
     AcceleratorDevice device;
+    SystemBus bus;
+    HostCore state;
 };
 
 class AcceleratorDevice {
-    DeviceSram sram;
+    DeviceSram& sram;
+    HostMemory& dram;
     DmaEngine dma;
     ScalarCore scalar;
     MatrixEngine matrix;
@@ -28,7 +30,7 @@ class AcceleratorDevice {
 };
 ```
 
-当前 `CpuState::memory` 只是启动阶段实现，异构建模时应拆为 `HostCore -> SystemBus -> HostMemory/MMIO`，避免把 DRAM 误认为 Host Core 内部状态。
+`HostCore` 不持有内存容器，所有取指和数据访存都通过 `SystemBus`；`HostMemory` 归 `Simulator` 所有。`sim/image/` 提供镜像解码，把原始 bin 或 ELF32 转成带加载地址的段，再由 `Simulator::loadImage` 经总线写入 Host DRAM 并设置入口 PC。
 
 ## 3. Core ISA 执行
 
@@ -110,6 +112,12 @@ void tick();
 
 前期不依赖编译器：测试直接把手写 Host 和 LR32S 机器码装入各自内存区域。M/V 只读取 descriptor，不接受逐字段配置。
 
+命令行入口 `loongrisc_sim` 接受手写镜像：
+
+- 原始小端 bin：默认加载到地址 0 并从 0 开始执行，可用 `--base/--entry` 覆盖。
+- ELF32 小端可执行文件或共享对象：按 `PT_LOAD` 加载，`p_memsz` 超出文件部分补 0，入口取 `e_entry`。
+- 支持 `--steps`、`--dram`、`--trace`、`--dump`；停在 HALT 时返回 0，并打印 PC 和寄存器。
+
 ## 9. Engine 模型
 
 ### DMA
@@ -130,15 +138,14 @@ void tick();
 
 ## 10. Trace
 
-建议至少输出：
+当前实现输出以下记录（`run/step` 打开 trace 时）：
 
-- Host/Scalar Core：PC、raw instruction、decode、寄存器写回。
-- Bus：地址、读写、目标 Slave。
-- MMIO：寄存器名和值。
-- Engine：IDLE/BUSY/DONE/ERROR 转换。
-- Descriptor：地址、头部与校验结果。
-- DMA：Host/SRAM 范围。
-- Matrix/Vector：shape、dtype、输入输出 SRAM 范围。
+- Host/Scalar Core：PC、opcode 名称、raw instruction。
+- MMIO：地址、读写、写入值或读回值。
+- Engine：DMA、Scalar、Matrix、Vector 的 BUSY/DONE/ERROR 状态转换和错误码。
+- Descriptor：地址、头部关键字段、Matrix shape、Vector 类型和操作。
+
+后续可按需补充指令寄存器写回、Bus 路由、MMIO 寄存器名和更完整的 descriptor/量化参数。
 
 ## 11. 测试策略
 
@@ -175,3 +182,19 @@ void tick();
 - **M6**：Descriptor + Matrix Engine
 - **M7**：完整 kernel/BMM/Requant/ReLU 集成程序
 - **M8**：Host Runtime + Device kernel 工具链
+
+## 13. C API
+
+仿真器通过 `sim/capi/loongrisc_sim.h` 暴露 C ABI，供 Runtime 用例、测试平台和外部调试工具直接驱动仿真器。
+
+接口分组：
+
+- 生命周期：`lrSimCreate` / `lrSimDestroy`，可配置 Host DRAM 和 Device SRAM 容量。
+- 镜像装载：`lrSimLoadImage` / `lrSimLoadImageFile` 识别原始小端 bin 和 ELF32，`lrSimLoadWords` 直接写入小端 32 位字。
+- 执行：`lrSimRun` 运行到 HALT/FAULT、步数耗尽或超时；`lrSimStep` 执行一条 Host 指令；`lrSimTick` 推进 Device 内部引擎。
+- 状态查询：`lrSimGetState` 返回 PC、寄存器、Core 状态和最近一次 Fault；`lrSimGetRegister` / `lrSimSetRegister` 单独访问 GPR。
+- 内存访问：`lrSimReadDram*` / `lrSimWriteDram*` 直接读写 Host DRAM；`lrSimReadSram*` / `lrSimWriteSram*` 直接读写 Device SRAM。
+- 总线和 MMIO：`lrSimBusRead` / `lrSimBusWrite` 以 Host Core 数据主身份访问；`lrSimMmioRead32` / `lrSimMmioWrite32` 是 32 位 MMIO 便捷接口。
+- Device 辅助：`lrSimDeviceReset` 写 Global RESET；`lrSimDmaCopyToSram` / `lrSimDmaCopyFromSram` / `lrSimDmaFillSram` 配置 DMA MMIO、启动并推进到 DONE/ERROR。
+
+Runtime 用例可以在 Host 上编译运行，用 `lrSimMmio*` 模拟 volatile MMIO 后端；也可以用 `lrSimLoadImageFile` 加载 Host ELF/bin 后直接执行。

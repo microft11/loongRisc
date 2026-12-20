@@ -6,7 +6,8 @@
 
 #include "gtest/gtest.h"
 
-#include "engine/executor.h"
+#include "cmodel/cmodel.h"
+#include "functional/functional_model.h"
 
 namespace {
 class Program {
@@ -80,7 +81,7 @@ private:
   }
 };
 
-void storeDram(loongrisc::Simulator& sim, std::uint32_t addr,
+void storeDram(loongrisc::FunctionalModel& sim, std::uint32_t addr,
                const std::vector<std::uint32_t>& words) {
   for (std::size_t index = 0; index < words.size(); ++index) {
     const loongrisc::BusResponse response = sim.bus().access(
@@ -91,14 +92,14 @@ void storeDram(loongrisc::Simulator& sim, std::uint32_t addr,
   }
 }
 
-std::uint32_t readDram(loongrisc::Simulator& sim, std::uint32_t addr) {
+std::uint32_t readDram(loongrisc::FunctionalModel& sim, std::uint32_t addr) {
   return sim.bus()
       .access(loongrisc::BusRequest{loongrisc::SystemBus::kCoreData, addr,
                                     loongrisc::BusSize::Word, false, 0})
       .data;
 }
 
-std::uint32_t readMmio(loongrisc::Simulator& sim, std::uint32_t addr) {
+std::uint32_t readMmio(loongrisc::FunctionalModel& sim, std::uint32_t addr) {
   return sim.bus()
       .access(loongrisc::BusRequest{loongrisc::SystemBus::kCoreData, addr,
                                     loongrisc::BusSize::Word, false, 0})
@@ -266,7 +267,7 @@ Program hostLaunch(std::uint32_t codeBytes, bool ownershipProbe,
   return host;
 }
 
-std::string runHost(loongrisc::Simulator& sim, const Program& host) {
+std::string runHost(loongrisc::FunctionalModel& sim, const Program& host) {
   std::stringstream captured;
   std::streambuf* previous = std::cout.rdbuf(captured.rdbuf());
   sim.loadProgramWords(host.words, 0);
@@ -284,7 +285,7 @@ TEST(EndToEnd, HostUploadsKernelAndScalarDrivesBmmRequantRelu) {
   const Program host = hostLaunch(codeBytes, true, true);
   ASSERT_LT(host.words.size() * 4U, 0x2000U);
 
-  loongrisc::Simulator sim(64 * 1024);
+  loongrisc::FunctionalModel sim(64 * 1024);
   storeDram(sim, 0x2000, kernel.words);
   storeDram(sim, 0x3000, {0x00000103U});
   storeDram(sim, 0x3010, {5U});
@@ -327,7 +328,7 @@ TEST(EndToEnd, BadDescriptorStopsBeforeWritingOutput) {
   const std::uint32_t codeBytes =
       static_cast<std::uint32_t>(kernel.words.size() * 4U);
   ASSERT_LT(codeBytes, 0x400U);
-  loongrisc::Simulator sim(64 * 1024);
+  loongrisc::FunctionalModel sim(64 * 1024);
   storeDram(sim, 0x2000, kernel.words);
   const std::string trace = runHost(sim, hostLaunch(codeBytes, false, false));
 
@@ -349,7 +350,7 @@ TEST(EndToEnd, BadDescriptorStopsBeforeWritingOutput) {
   EXPECT_EQ(trace.find("ENGINE matrix BUSY"), std::string::npos);
 }
 
-TEST(EndToEnd, TimingModePreservesResultAndCountsCycles) {
+TEST(EndToEnd, SimulatorRunsClosedLoopWithCycleStats) {
   const Program kernel = bmmRequantReluKernel();
   const std::uint32_t codeBytes =
       static_cast<std::uint32_t>(kernel.words.size() * 4U);
@@ -357,34 +358,120 @@ TEST(EndToEnd, TimingModePreservesResultAndCountsCycles) {
   const Program host = hostLaunch(codeBytes, true, true);
   ASSERT_LT(host.words.size() * 4U, 0x2000U);
 
-  loongrisc::Simulator sim(64 * 1024);
-  loongrisc::TimingConfig timing;
-  timing.enabled = true;
-  timing.hostIssueCycles = 1;
-  timing.hostFetchCycles = 1;
-  timing.hostLoadStoreCycles = 1;
-  timing.dramLatencyCycles = 1;
-  timing.mmioLatencyCycles = 1;
-  timing.busContentionCycles = 0;
-  timing.dmaWordCycles = 1;
-  timing.scalarInstructionCycles = 2;
-  timing.matrixMacCycles = 2;
-  timing.vectorElementCycles = 2;
-  timing.engineStartCycles = 1;
-  sim.setTiming(timing);
+  auto runSimulator = [&](loongrisc::Simulator& sim) {
+    loongrisc::SimulatorConfig config;
+    config.executeCycles = 1;
+    config.dramReadLatency = 4;
+    config.dramWriteLatency = 2;
+    config.mmioLatency = 2;
+    config.engineStartCycles = 1;
+    config.dmaBeatCycles = 1;
+    config.scalarInstructionCycles = 2;
+    config.matrixMacCycles = 2;
+    config.vectorElementCycles = 2;
+    sim.setConfig(config);
+    auto writeDram = [&](std::uint32_t addr,
+                         const std::vector<std::uint32_t>& words) {
+      for (std::size_t index = 0; index < words.size(); ++index) {
+        ASSERT_EQ(sim.bus()
+                      .access(loongrisc::BusRequest{
+                          loongrisc::SystemBus::kCoreData,
+                          addr + static_cast<std::uint32_t>(index * 4U),
+                          loongrisc::BusSize::Word, true, words[index]})
+                      .status,
+                  loongrisc::BusStatus::Ok);
+      }
+    };
+    writeDram(0x2000U, kernel.words);
+    writeDram(0x3000U, {0x00000103U});
+    writeDram(0x3010U, {5U});
+    ASSERT_TRUE(sim.loadProgramWords(host.words, 0U));
+    ASSERT_TRUE(sim.runUntilHalt(2000000U));
+    EXPECT_EQ(sim.state().status, loongrisc::CoreStatus::Halted);
+    EXPECT_EQ(sim.state().readReg(1), 15U);
+    const loongrisc::BusResponse output = sim.bus().access(
+        loongrisc::BusRequest{loongrisc::SystemBus::kCoreData, 0x3020U,
+                              loongrisc::BusSize::Word, false, 0});
+    ASSERT_EQ(output.status, loongrisc::BusStatus::Ok);
+    EXPECT_EQ(output.data, 15U);
+  };
 
-  storeDram(sim, 0x2000, kernel.words);
-  storeDram(sim, 0x3000, {0x00000103U});
-  storeDram(sim, 0x3010, {5U});
-  const std::string trace = runHost(sim, host);
-
-  EXPECT_EQ(sim.state().status, loongrisc::CoreStatus::Halted) << trace;
-  EXPECT_EQ(sim.state().readReg(1), 15U) << trace;
-  EXPECT_EQ(readDram(sim, 0x3020), 15U);
-  const loongrisc::TimingStats& stats = sim.timingStats();
-  EXPECT_EQ(stats.matrixBusyCycles, 5U);
-  EXPECT_EQ(stats.vectorBusyCycles, 6U);
+  loongrisc::Simulator first(64 * 1024);
+  runSimulator(first);
+  // SystemC 运行时由 Simulator 实例共享，保存快照用于比较第二个实例的结果。
+  const loongrisc::SimulatorStats stats = first.stats();
+  EXPECT_GT(stats.cycles, 0U);
+  EXPECT_GT(stats.instructionsRetired, 0U);
+  EXPECT_GT(stats.matrixBusyCycles, 0U);
+  EXPECT_GT(stats.vectorBusyCycles, 0U);
   EXPECT_GT(stats.dmaBusyCycles, 0U);
   EXPECT_GT(stats.scalarBusyCycles, 0U);
-  EXPECT_GT(stats.cycles, 0U);
+  EXPECT_GT(stats.scalarStallCycles, 0U);
+  EXPECT_GT(stats.sramPortCycles, 0U);
+  EXPECT_LE(stats.sramPortCycles, stats.cycles);
+  EXPECT_EQ(stats.sramPortCycles,
+            stats.sramMatrixCycles + stats.sramVectorCycles +
+                stats.sramScalarCycles + stats.sramDmaCycles);
+  EXPECT_GT(stats.hostStallCycles, 0U);
+  EXPECT_GT(stats.busContentionCycles, 0U);
+
+  loongrisc::Simulator second(64 * 1024);
+  runSimulator(second);
+  EXPECT_EQ(second.stats().cycles, stats.cycles);
+  EXPECT_EQ(second.stats().instructionsRetired, stats.instructionsRetired);
+}
+
+TEST(EndToEnd, SramAccessLatencyDelaysMasterSwitch) {
+  const Program kernel = bmmRequantReluKernel();
+  const std::uint32_t codeBytes =
+      static_cast<std::uint32_t>(kernel.words.size() * 4U);
+  ASSERT_LT(codeBytes, 0x400U);
+  const Program host = hostLaunch(codeBytes, true, true);
+  ASSERT_LT(host.words.size() * 4U, 0x2000U);
+
+  auto runLoop = [&](loongrisc::Simulator& sim,
+                     std::uint32_t turnaround) -> std::uint64_t {
+    loongrisc::SimulatorConfig config;
+    config.executeCycles = 1;
+    config.dramReadLatency = 4;
+    config.dramWriteLatency = 2;
+    config.mmioLatency = 2;
+    config.engineStartCycles = 1;
+    config.dmaBeatCycles = 1;
+    config.scalarInstructionCycles = 2;
+    config.matrixMacCycles = 2;
+    config.vectorElementCycles = 2;
+    config.sramAccessLatencyCycles = turnaround;
+    sim.setConfig(config);
+    auto writeDram = [&](std::uint32_t addr,
+                         const std::vector<std::uint32_t>& words) {
+      for (std::size_t index = 0; index < words.size(); ++index) {
+        ASSERT_EQ(sim.bus()
+                      .access(loongrisc::BusRequest{
+                          loongrisc::SystemBus::kCoreData,
+                          addr + static_cast<std::uint32_t>(index * 4U),
+                          loongrisc::BusSize::Word, true, words[index]})
+                      .status,
+                  loongrisc::BusStatus::Ok);
+      }
+    };
+    writeDram(0x2000U, kernel.words);
+    writeDram(0x3000U, {0x00000103U});
+    writeDram(0x3010U, {5U});
+    EXPECT_TRUE(sim.loadProgramWords(host.words, 0U));
+    EXPECT_TRUE(sim.runUntilHalt(2000000U));
+    EXPECT_EQ(sim.state().status, loongrisc::CoreStatus::Halted);
+    EXPECT_EQ(sim.state().readReg(1), 15U);
+    return sim.stats().cycles;
+  };
+
+  loongrisc::Simulator baselineSim(64 * 1024);
+  const std::uint64_t baseline = runLoop(baselineSim, 0U);
+  loongrisc::Simulator delayedSim(64 * 1024);
+  const std::uint64_t delayed = runLoop(delayedSim, 3U);
+  // SRAM 端口背靠背切换使用者时会插入 sramAccessLatencyCycles 个空闲周期。
+  EXPECT_GT(delayed, baseline);
+  // 同一配置结果确定。
+  loongrisc::Simulator repeatSim(64 * 1024);
+  EXPECT_EQ(runLoop(repeatSim, 3U), delayed);
 }

@@ -68,35 +68,6 @@ typedef struct {
   uint32_t registers[32];
 } lrSimState;
 
-typedef struct {
-  uint32_t enabled;
-  uint32_t host_issue_cycles;
-  uint32_t host_fetch_cycles;
-  uint32_t host_load_store_cycles;
-  uint32_t dram_latency_cycles;
-  uint32_t mmio_latency_cycles;
-  uint32_t bus_contention_cycles;
-  uint32_t dma_word_cycles;
-  uint32_t scalar_instruction_cycles;
-  uint32_t matrix_mac_cycles;
-  uint32_t vector_element_cycles;
-  uint32_t engine_start_cycles;
-} lrSimTimingConfig;
-
-typedef struct {
-  uint64_t cycles;
-  uint64_t host_instructions;
-  uint64_t host_instruction_cycles;
-  uint64_t host_fetch_cycles;
-  uint64_t host_memory_cycles;
-  uint64_t host_mmio_cycles;
-  uint64_t host_bus_contention_cycles;
-  uint64_t dma_busy_cycles;
-  uint64_t matrix_busy_cycles;
-  uint64_t vector_busy_cycles;
-  uint64_t scalar_busy_cycles;
-} lrSimTimingStats;
-
 /* 生命周期。config 可以为 NULL。失败返回 NULL。 */
 lrSim* lrSimCreate(const lrSimConfig* config);
 void lrSimDestroy(lrSim* sim);
@@ -110,18 +81,10 @@ lrSimResult lrSimLoadImageFile(lrSim* sim, const char* path,
 lrSimResult lrSimLoadWords(lrSim* sim, const uint32_t* words, uint32_t count,
                            uint32_t base);
 
-/* Host Core 执行。run 最多执行 max_steps 条指令。 */
-lrSimResult lrSimRun(lrSim* sim, uint32_t max_steps, int trace);
+/* Host Core 执行。run 最多推进 max_cycles 个全局时钟周期。 */
+lrSimResult lrSimRun(lrSim* sim, uint32_t max_cycles, int trace);
+/* 推进一个全局时钟周期。 */
 lrSimResult lrSimStep(lrSim* sim, int trace);
-
-/* 性能时序模型。默认关闭；配置为 NULL 时关闭。 */
-lrSimResult lrSimDefaultTimingConfig(lrSimTimingConfig* config);
-lrSimResult lrSimSetTiming(lrSim* sim, const lrSimTimingConfig* config);
-lrSimResult lrSimGetTiming(const lrSim* sim, lrSimTimingConfig* config);
-lrSimResult lrSimGetTimingStats(const lrSim* sim, lrSimTimingStats* stats);
-lrSimResult lrSimResetTimingStats(lrSim* sim);
-/* 推进 Device 的周期计数；timing 关闭时等价于 ticks 次功能 tick。 */
-lrSimResult lrSimAdvanceCycles(lrSim* sim, uint64_t cycles);
 
 /* 查询 Host Core 状态。 */
 lrSimResult lrSimGetState(const lrSim* sim, lrSimState* state);
@@ -152,7 +115,7 @@ lrSimResult lrSimWriteSram(lrSim* sim, uint32_t addr, const void* data,
 lrSimResult lrSimReadSram32(lrSim* sim, uint32_t addr, uint32_t* value);
 lrSimResult lrSimWriteSram32(lrSim* sim, uint32_t addr, uint32_t value);
 
-/* 推进 Device 内部引擎（DMA/Matrix/Vector/Scalar）指定节拍。 */
+/* 推进全局时钟指定周期数。 */
 lrSimResult lrSimTick(lrSim* sim, uint32_t ticks);
 
 /* 写 Global RESET，复位 Scalar 和所有 Engine。不修改 SRAM/DRAM。 */

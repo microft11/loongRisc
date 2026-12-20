@@ -7,7 +7,12 @@
 #include <string>
 #include <vector>
 
-#include "engine/executor.h"
+#include "cmodel/cmodel.h"
+
+// SystemC 库内置 main 入口会引用 sc_main；本程序使用自己的 main。
+extern "C" int sc_main(int, char**) {
+  return 0;
+}
 
 namespace {
 constexpr const char* kUsage =
@@ -17,10 +22,9 @@ constexpr const char* kUsage =
     "\n"
     "  --base ADDR     原始 bin 的加载地址，默认 0。ELF 使用程序头中的地址\n"
     "  --entry ADDR    入口 PC。bin 默认等于 --base，ELF 默认等于 e_entry\n"
-    "  --steps N       最多执行的 Host 指令数，默认 1000000\n"
+    "  --steps N       最多推进的全局时钟周期数，默认 1000000\n"
     "  --dram SIZE     Host DRAM 大小，默认 16M。支持十进制、0x 和 K/M 后缀\n"
     "  --trace         打印 Host、Scalar、MMIO、descriptor 和 Engine trace\n"
-    "  --timing        启用默认性能时序模型，结束后打印周期统计\n"
     "  --dump ADDR:N   结束后按字节打印一段 Host DRAM\n"
     "  --help          显示本说明\n";
 
@@ -30,7 +34,6 @@ struct Options {
   std::size_t steps = 1000000;
   std::size_t dramBytes = 16U * 1024U * 1024U;
   bool trace = false;
-  bool timing = false;
   bool dump = false;
   std::uint32_t dumpAddr = 0;
   std::uint32_t dumpLen = 0;
@@ -85,10 +88,6 @@ Options parseArgs(int argc, char** argv) {
     }
     if (arg == "--trace") {
       options.trace = true;
-      continue;
-    }
-    if (arg == "--timing") {
-      options.timing = true;
       continue;
     }
     if (arg == "--base") {
@@ -219,21 +218,6 @@ void printState(const loongrisc::Simulator& sim) {
   std::cout << "\n";
 }
 
-void printTiming(const loongrisc::Simulator& sim) {
-  const loongrisc::TimingStats& stats = sim.timingStats();
-  std::cout << "cycles: " << stats.cycles << "\n";
-  std::cout << "timing: instructions=" << stats.hostInstructions
-            << " issue=" << stats.hostInstructionCycles
-            << " fetch=" << stats.hostFetchCycles
-            << " memory=" << stats.hostMemoryCycles
-            << " mmio=" << stats.hostMmioCycles
-            << " contention=" << stats.hostBusContentionCycles
-            << " dma_busy=" << stats.dmaBusyCycles
-            << " matrix_busy=" << stats.matrixBusyCycles
-            << " vector_busy=" << stats.vectorBusyCycles
-            << " scalar_busy=" << stats.scalarBusyCycles << "\n";
-}
-
 void printDump(loongrisc::Simulator& sim, std::uint32_t addr,
                std::uint32_t length) {
   for (std::uint32_t offset = 0; offset < length; ++offset) {
@@ -271,20 +255,12 @@ int main(int argc, char** argv) {
     const loongrisc::ProgramImage image =
         loongrisc::decodeProgramImage(bytes, options.image);
     loongrisc::Simulator sim(options.dramBytes);
-    if (options.timing) {
-      loongrisc::TimingConfig timing;
-      timing.enabled = true;
-      sim.setTiming(timing);
-    }
     if (!sim.loadImage(image)) {
       printState(sim);
       return 1;
     }
-    sim.run(options.steps, options.trace);
+    sim.runUntilHalt(options.steps, options.trace);
     printState(sim);
-    if (options.timing) {
-      printTiming(sim);
-    }
     if (options.dump) {
       printDump(sim, options.dumpAddr, options.dumpLen);
     }

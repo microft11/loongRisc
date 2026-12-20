@@ -1,11 +1,7 @@
-add_subdirectory(memory)
-add_subdirectory(timing)
-add_subdirectory(device)
-add_subdirectory(bus)
-add_subdirectory(core)
 add_subdirectory(isa)
 add_subdirectory(image)
-add_subdirectory(engine)
+add_subdirectory(functional)
+add_subdirectory(cmodel)
 add_subdirectory(capi)
 add_subdirectory(app)
 

@@ -9,13 +9,14 @@
 
 #include "gtest/gtest.h"
 
-#include "bus/system_bus.h"
 #include "capi/loongrisc_sim.h"
-#include "device/accelerator.h"
-#include "engine/executor.h"
+#include "cmodel/cmodel.h"
+#include "functional/device.h"
+#include "functional/device_sram.h"
+#include "functional/functional_model.h"
+#include "functional/host_memory.h"
+#include "functional/system_bus.h"
 #include "image/program_image.h"
-#include "memory/device_sram.h"
-#include "memory/host_memory.h"
 
 namespace isa {
 namespace {
@@ -39,8 +40,8 @@ std::uint32_t halt() {
   return encodeR(0x0F, 0, 0, 0, 0x03);
 }
 
-loongrisc::Simulator makeSim(const std::vector<std::uint32_t>& program) {
-  loongrisc::Simulator sim(64 * 1024);
+loongrisc::FunctionalModel makeSim(const std::vector<std::uint32_t>& program) {
+  loongrisc::FunctionalModel sim(64 * 1024);
   sim.loadProgramWords(program, 0);
   return sim;
 }
@@ -330,7 +331,7 @@ loongrisc::BusResponse readWord(loongrisc::SystemBus& bus, std::uint32_t addr) {
 } // namespace
 
 TEST(MmioStatus, CoreReadsIdentityAndSramSize) {
-  loongrisc::Simulator sim(64 * 1024);
+  loongrisc::FunctionalModel sim(64 * 1024);
   sim.loadProgramWords({encodeI(0x05, 0, 1, 0xFFFF), encodeI(0x06, 1, 2, 0),
                         encodeI(0x06, 1, 3, 4), encodeI(0x06, 1, 4, 8),
                         halt()});
@@ -344,7 +345,7 @@ TEST(MmioStatus, CoreReadsIdentityAndSramSize) {
 TEST(MmioStatus, StartClearAndIllegalConfig) {
   loongrisc::DeviceSram sram;
   loongrisc::HostMemory dram(64 * 1024);
-  loongrisc::AcceleratorDevice device(sram, dram);
+  loongrisc::Device device(sram, dram);
   loongrisc::SystemBus bus(dram);
   bus.attach(device);
   ASSERT_EQ(sram.writeWord(0, 0x11223344U), loongrisc::SramStatus::Ok);
@@ -388,7 +389,7 @@ TEST(MmioStatus, StartClearAndIllegalConfig) {
 }
 
 TEST(MmioStatus, CoreCannotReachSramOrMmioHoles) {
-  loongrisc::Simulator sim(64 * 1024);
+  loongrisc::FunctionalModel sim(64 * 1024);
   ASSERT_EQ(sim.sram().writeWord(0, 0xAABBCCDD), loongrisc::SramStatus::Ok);
   const loongrisc::BusResponse host = readWord(sim.bus(), 0);
   const loongrisc::BusResponse hole = readWord(sim.bus(), 0xFFFF0100U);
@@ -439,7 +440,7 @@ void configureDma(loongrisc::SystemBus& bus, std::uint32_t host,
 } // namespace
 
 TEST(DmaEngine, FillThenRoundTripOneWordPerTick) {
-  loongrisc::Simulator sim(64 * 1024);
+  loongrisc::FunctionalModel sim(64 * 1024);
   ASSERT_EQ(writeWord(sim.bus(), 0x200, 0x89ABCDEFU).status,
             loongrisc::BusStatus::Ok);
   configureDma(sim.bus(), 0, 0x40, 8U, 2U, 0x11223344U);
@@ -470,7 +471,7 @@ TEST(DmaEngine, FillThenRoundTripOneWordPerTick) {
 }
 
 TEST(DmaEngine, RejectsBadRangeWithoutPartialWrite) {
-  loongrisc::Simulator sim(64 * 1024);
+  loongrisc::FunctionalModel sim(64 * 1024);
   ASSERT_EQ(sim.sram().writeWord(0x10, 0x01020304U), loongrisc::SramStatus::Ok);
   ASSERT_EQ(writeWord(sim.bus(), 0x20, 0x55667788U).status,
             loongrisc::BusStatus::Ok);
@@ -486,7 +487,7 @@ TEST(DmaEngine, RejectsBadRangeWithoutPartialWrite) {
 }
 
 TEST(DmaEngine, CpuProgramConfiguresAndWaits) {
-  loongrisc::Simulator sim(64 * 1024);
+  loongrisc::FunctionalModel sim(64 * 1024);
   const std::vector<std::uint32_t> program = {
       encodeI(0x01, 0, 1, 0x100),
       encodeI(0x05, 0, 2, 0x1234),
@@ -517,7 +518,7 @@ TEST(DmaEngine, CpuProgramConfiguresAndWaits) {
 }
 
 TEST(DmaEngine, RejectsBadConfigAndBounds) {
-  loongrisc::Simulator sim(64 * 1024);
+  loongrisc::FunctionalModel sim(64 * 1024);
   auto clear = [&] { writeWord(sim.bus(), 0xFFFF10F0U, 2U); };
   auto status = [&] { return readWord(sim.bus(), 0xFFFF10F4U).data; };
   auto lastError = [&] { return readWord(sim.bus(), 0xFFFF0010U).data; };
@@ -575,7 +576,7 @@ loongrisc::BusResponse readWord(loongrisc::SystemBus& bus, std::uint32_t addr) {
 } // namespace
 
 TEST(ScalarCore, HostLaunchesKernelAndReadsExitCode) {
-  loongrisc::Simulator sim(64 * 1024);
+  loongrisc::FunctionalModel sim(64 * 1024);
   ASSERT_EQ(sim.sram().writeWord(0, addi(1, 0, 7)), loongrisc::SramStatus::Ok);
   ASSERT_EQ(sim.sram().writeWord(4, halt()), loongrisc::SramStatus::Ok);
   writeWord(sim.bus(), 0xFFFF4000U, 0);     // ENTRY
@@ -592,7 +593,7 @@ TEST(ScalarCore, HostLaunchesKernelAndReadsExitCode) {
   EXPECT_EQ(readWord(sim.bus(), 0xFFFF0018U).data, 0U);
 }
 
-void launchScalar(loongrisc::Simulator& sim,
+void launchScalar(loongrisc::FunctionalModel& sim,
                   const std::vector<std::uint32_t>& program) {
   for (std::uint32_t index = 0; index < program.size(); ++index) {
     ASSERT_EQ(sim.sram().writeWord(index * 4U, program[index]),
@@ -610,7 +611,7 @@ void launchScalar(loongrisc::Simulator& sim,
 }
 
 TEST(ScalarCore, CompareBranchHalfAndBreakpoint) {
-  loongrisc::Simulator sim(64 * 1024);
+  loongrisc::FunctionalModel sim(64 * 1024);
   const std::vector<std::uint32_t> program = {
       addi(1, 0, 0xFFFE),          // r1 = -2
       encodeI(0x27, 1, 2, 0xFFFF), // slti r2, r1, -1
@@ -644,7 +645,7 @@ TEST(ScalarCore, CompareBranchHalfAndBreakpoint) {
   EXPECT_EQ(sim.sram().readWord(0x100, &stored), loongrisc::SramStatus::Ok);
   EXPECT_EQ(stored & 0xFFFFU, 0xABU);
 
-  loongrisc::Simulator breakpoint(64 * 1024);
+  loongrisc::FunctionalModel breakpoint(64 * 1024);
   launchScalar(breakpoint, {(0x0FU << 26U) | 0x02U});
   EXPECT_EQ(readWord(breakpoint.bus(), 0xFFFF40F4U).data,
             static_cast<std::uint32_t>(loongrisc::EngineState::Error));
@@ -656,7 +657,7 @@ TEST(ScalarCore, CompareBranchHalfAndBreakpoint) {
 }
 
 TEST(ScalarCore, FaultDiagnosticsMapEngineErrors) {
-  loongrisc::Simulator mmio(64 * 1024);
+  loongrisc::FunctionalModel mmio(64 * 1024);
   launchScalar(mmio,
                {encodeI(0x05, 0, 2, 0xFFFF), encodeI(0x06, 2, 1, 0), halt()});
   EXPECT_EQ(readWord(mmio.bus(), 0xFFFF40F4U).data,
@@ -667,14 +668,14 @@ TEST(ScalarCore, FaultDiagnosticsMapEngineErrors) {
   EXPECT_EQ(readWord(mmio.bus(), 0xFFFF402CU).data, 0xFFFF0000U);
   EXPECT_EQ(readWord(mmio.bus(), 0xFFFF0010U).data, 10U | (4U << 8U));
 
-  loongrisc::Simulator misaligned(64 * 1024);
+  loongrisc::FunctionalModel misaligned(64 * 1024);
   launchScalar(misaligned, {addi(2, 0, 2), encodeI(0x06, 2, 1, 0), halt()});
   EXPECT_EQ(readWord(misaligned.bus(), 0xFFFF40F8U).data, 4U);
   EXPECT_EQ(readWord(misaligned.bus(), 0xFFFF4024U).data, 4U);
   EXPECT_EQ(readWord(misaligned.bus(), 0xFFFF4028U).data, 4U);
   EXPECT_EQ(readWord(misaligned.bus(), 0xFFFF402CU).data, 2U);
 
-  loongrisc::Simulator highReg(64 * 1024);
+  loongrisc::FunctionalModel highReg(64 * 1024);
   launchScalar(highReg, {encodeI(0x01, 0, 16, 1), halt()});
   EXPECT_EQ(readWord(highReg.bus(), 0xFFFF40F8U).data, 5U);
   EXPECT_EQ(readWord(highReg.bus(), 0xFFFF4024U).data, 0U);
@@ -682,7 +683,7 @@ TEST(ScalarCore, FaultDiagnosticsMapEngineErrors) {
 }
 
 TEST(ScalarCore, HostConfigurationRejectedWhileScalarBusy) {
-  loongrisc::Simulator sim(64 * 1024);
+  loongrisc::FunctionalModel sim(64 * 1024);
   const std::vector<std::uint32_t> program = {
       addi(1, 0, 1), addi(1, 1, 1), addi(1, 1, 1), addi(1, 1, 1),
       addi(1, 1, 1), addi(1, 1, 1), addi(1, 1, 1), halt()};
@@ -755,7 +756,7 @@ descriptor(std::uint32_t src0, std::uint32_t src1, std::uint32_t dst,
           type,        op, multiplier, shift, zeroPoint, 0U,   0U,  0U};
 }
 
-loongrisc::EngineState run(loongrisc::Simulator& sim, std::uint32_t desc,
+loongrisc::EngineState run(loongrisc::FunctionalModel& sim, std::uint32_t desc,
                            std::uint32_t ticks) {
   auto response = sim.bus().access(
       loongrisc::BusRequest{loongrisc::SystemBus::kCoreData, 0xFFFF3000U,
@@ -774,7 +775,7 @@ loongrisc::EngineState run(loongrisc::Simulator& sim, std::uint32_t desc,
   return static_cast<loongrisc::EngineState>(response.data);
 }
 
-std::uint32_t error(loongrisc::Simulator& sim) {
+std::uint32_t error(loongrisc::FunctionalModel& sim) {
   return sim.bus()
       .access(loongrisc::BusRequest{loongrisc::SystemBus::kCoreData,
                                     0xFFFF30F8U, loongrisc::BusSize::Word,
@@ -784,7 +785,7 @@ std::uint32_t error(loongrisc::Simulator& sim) {
 } // namespace
 
 TEST(VectorEngine, ReluInt8AdvancesOneElementAndAllowsInPlace) {
-  loongrisc::Simulator sim(64 * 1024);
+  loongrisc::FunctionalModel sim(64 * 1024);
   writeByte(sim.sram(), 0x200, static_cast<std::uint8_t>(-5));
   writeByte(sim.sram(), 0x201, 2);
   writeByte(sim.sram(), 0x202, static_cast<std::uint8_t>(-1));
@@ -800,7 +801,7 @@ TEST(VectorEngine, ReluInt8AdvancesOneElementAndAllowsInPlace) {
 }
 
 TEST(VectorEngine, AddMaxAndMulCoverBothTypesAndSaturation) {
-  loongrisc::Simulator sim(64 * 1024);
+  loongrisc::FunctionalModel sim(64 * 1024);
   writeByte(sim.sram(), 0x200, 100);
   writeByte(sim.sram(), 0x201, static_cast<std::uint8_t>(-100));
   writeByte(sim.sram(), 0x210, 40);
@@ -830,7 +831,7 @@ TEST(VectorEngine, AddMaxAndMulCoverBothTypesAndSaturation) {
 }
 
 TEST(VectorEngine, RequantUsesInt64AndClamps) {
-  loongrisc::Simulator sim(64 * 1024);
+  loongrisc::FunctionalModel sim(64 * 1024);
   writeWord(sim.sram(), 0x300, 5U);
   writeWord(sim.sram(), 0x304, 200U);
   writeWord(sim.sram(), 0x308, static_cast<std::uint32_t>(-3));
@@ -850,7 +851,7 @@ TEST(VectorEngine, RequantUsesInt64AndClamps) {
 }
 
 TEST(VectorEngine, RejectsRangeAndOverlapBeforeWriting) {
-  loongrisc::Simulator sim(64 * 1024);
+  loongrisc::FunctionalModel sim(64 * 1024);
   writeByte(sim.sram(), 0x200, 7);
   writeByte(sim.sram(), 0x220, 9);
   putDescriptor(sim.sram(), 0x100, descriptor(0x200, 0x210, 0x204, 8, 0, 0));
@@ -870,7 +871,7 @@ TEST(VectorEngine, RejectsRangeAndOverlapBeforeWriting) {
 }
 
 TEST(VectorEngine, RejectsBadDescriptorFieldsAndMisaligned) {
-  loongrisc::Simulator sim(64 * 1024);
+  loongrisc::FunctionalModel sim(64 * 1024);
   writeByte(sim.sram(), 0x200, 7);
   auto clear = [&] {
     sim.bus().access(loongrisc::BusRequest{loongrisc::SystemBus::kCoreData,
@@ -955,7 +956,7 @@ descriptor(std::uint32_t a, std::uint32_t b, std::uint32_t c,
           output,      aZp, 0U, 0U,  multiplier, shift};
 }
 
-loongrisc::EngineState run(loongrisc::Simulator& sim, std::uint32_t desc,
+loongrisc::EngineState run(loongrisc::FunctionalModel& sim, std::uint32_t desc,
                            std::uint32_t ticks) {
   auto response = sim.bus().access(
       loongrisc::BusRequest{loongrisc::SystemBus::kCoreData, 0xFFFF2000U,
@@ -974,7 +975,7 @@ loongrisc::EngineState run(loongrisc::Simulator& sim, std::uint32_t desc,
   return static_cast<loongrisc::EngineState>(response.data);
 }
 
-std::uint32_t error(loongrisc::Simulator& sim) {
+std::uint32_t error(loongrisc::FunctionalModel& sim) {
   return sim.bus()
       .access(loongrisc::BusRequest{loongrisc::SystemBus::kCoreData,
                                     0xFFFF20F8U, loongrisc::BusSize::Word,
@@ -984,7 +985,7 @@ std::uint32_t error(loongrisc::Simulator& sim) {
 } // namespace
 
 TEST(MatrixEngine, Int32BmmMatchesReferenceOneMacPerTick) {
-  loongrisc::Simulator sim(64 * 1024);
+  loongrisc::FunctionalModel sim(64 * 1024);
   const std::uint8_t a[] = {1, 2, 3, 4};
   const std::uint8_t b[] = {5, 6, 7, 8};
   for (std::uint32_t index = 0; index < 4U; ++index) {
@@ -1008,7 +1009,7 @@ TEST(MatrixEngine, Int32BmmMatchesReferenceOneMacPerTick) {
 }
 
 TEST(MatrixEngine, SupportsZeroPointBatchStrideAndRequant) {
-  loongrisc::Simulator sim(64 * 1024);
+  loongrisc::FunctionalModel sim(64 * 1024);
   writeByte(sim.sram(), 0x200, 2);
   writeByte(sim.sram(), 0x210, 4);
   writeByte(sim.sram(), 0x220, 3);
@@ -1022,7 +1023,7 @@ TEST(MatrixEngine, SupportsZeroPointBatchStrideAndRequant) {
 }
 
 TEST(MatrixEngine, RejectsOverlapBeforeWriting) {
-  loongrisc::Simulator sim(64 * 1024);
+  loongrisc::FunctionalModel sim(64 * 1024);
   writeByte(sim.sram(), 0x200, 9);
   putDescriptor(sim.sram(), 0x100,
                 descriptor(0x200, 0x220, 0x200, 1, 1, 1, 1, 0));
@@ -1033,7 +1034,7 @@ TEST(MatrixEngine, RejectsOverlapBeforeWriting) {
 }
 
 TEST(MatrixEngine, RejectsBadDescriptorFieldsAndMisaligned) {
-  loongrisc::Simulator sim(64 * 1024);
+  loongrisc::FunctionalModel sim(64 * 1024);
   auto clear = [&] {
     sim.bus().access(loongrisc::BusRequest{loongrisc::SystemBus::kCoreData,
                                            0xFFFF20F0U,
@@ -1136,7 +1137,7 @@ TEST(ProgramImage, RawBinLoadsAtRequestedEntry) {
   options.baseSet = true;
   const auto image =
       loongrisc::decodeProgramImage(wordsToBytes({kAddi7, kHalt}), options);
-  loongrisc::Simulator sim(64 * 1024);
+  loongrisc::FunctionalModel sim(64 * 1024);
   ASSERT_TRUE(sim.loadImage(image));
   sim.run(4);
   EXPECT_EQ(sim.state().status, loongrisc::CoreStatus::Halted);
@@ -1150,7 +1151,7 @@ TEST(ProgramImage, Elf32LoadsSegmentAndZerosBss) {
       0x100, payload, static_cast<std::uint32_t>(payload.size() + 4U), 0x100);
   const auto image =
       loongrisc::decodeProgramImage(file, loongrisc::ImageLoadOptions{});
-  loongrisc::Simulator sim(64 * 1024);
+  loongrisc::FunctionalModel sim(64 * 1024);
   ASSERT_TRUE(sim.loadImage(image));
   sim.run(4);
   EXPECT_EQ(sim.state().status, loongrisc::CoreStatus::Halted);
@@ -1188,14 +1189,10 @@ TEST(Cli, RunsRawBinAndRejectsMissingImage) {
   const std::string mute = " > /dev/null 2>&1";
   EXPECT_EQ(
       std::system(
-          (prefix + "\"" + path.string() + "\" --steps 8" + mute).c_str()),
+          (prefix + "\"" + path.string() + "\" --steps 100" + mute).c_str()),
       0);
-  EXPECT_EQ(std::system(
-                (prefix + "\"" + path.string() + "\" --steps 8 --timing" + mute)
-                    .c_str()),
-            0);
   EXPECT_NE(std::system((prefix + "\"" + path.string() +
-                         "_missing.bin\" --steps 8" + mute)
+                         "_missing.bin\" --steps 100" + mute)
                             .c_str()),
             0);
   std::filesystem::remove(path);
@@ -1235,7 +1232,7 @@ TEST(Capi, LoadsRawImageWithEntryOption) {
   ASSERT_EQ(lrSimLoadImage(sim, words,
                            static_cast<std::uint32_t>(sizeof(words)), &options),
             LR_SIM_OK);
-  EXPECT_EQ(lrSimRun(sim, 8U, 0), LR_SIM_OK);
+  EXPECT_EQ(lrSimRun(sim, 16U, 0), LR_SIM_OK);
   std::uint32_t value = 0;
   ASSERT_EQ(lrSimGetRegister(sim, 1U, &value), LR_SIM_OK);
   EXPECT_EQ(value, 9U);
@@ -1298,7 +1295,7 @@ TEST(Capi, ReportsFaultAndValidatesArguments) {
   ASSERT_NE(sim, nullptr);
   const std::uint32_t illegal = 0xFFFFFFFFU;
   ASSERT_EQ(lrSimLoadWords(sim, &illegal, 1U, 0U), LR_SIM_OK);
-  EXPECT_EQ(lrSimRun(sim, 4U, 0), LR_SIM_ERROR_CORE_FAULT);
+  EXPECT_EQ(lrSimRun(sim, 16U, 0), LR_SIM_ERROR_CORE_FAULT);
   lrSimState state{};
   ASSERT_EQ(lrSimGetState(sim, &state), LR_SIM_OK);
   EXPECT_EQ(state.status, LR_SIM_CORE_FAULT);
@@ -1334,52 +1331,9 @@ TEST(Capi, CreatesCustomSizesAndRejectsInvalidConfig) {
   EXPECT_EQ(lrSimCreate(&config), nullptr);
 }
 
-TEST(Capi, TimingConfigAndStats) {
-  lrSim* sim = lrSimCreate(nullptr);
-  ASSERT_NE(sim, nullptr);
-  lrSimTimingConfig config{};
-  ASSERT_EQ(lrSimDefaultTimingConfig(&config), LR_SIM_OK);
-  EXPECT_EQ(config.enabled, 0U);
-  EXPECT_EQ(config.host_issue_cycles, 1U);
-  config.enabled = 1U;
-  config.host_issue_cycles = 1U;
-  config.host_fetch_cycles = 2U;
-  config.host_load_store_cycles = 0U;
-  config.dram_latency_cycles = 0U;
-  config.mmio_latency_cycles = 0U;
-  config.bus_contention_cycles = 0U;
-  config.dma_word_cycles = 1U;
-  config.scalar_instruction_cycles = 1U;
-  config.matrix_mac_cycles = 1U;
-  config.vector_element_cycles = 1U;
-  config.engine_start_cycles = 0U;
-  ASSERT_EQ(lrSimSetTiming(sim, &config), LR_SIM_OK);
-  lrSimTimingConfig readBack{};
-  ASSERT_EQ(lrSimGetTiming(sim, &readBack), LR_SIM_OK);
-  EXPECT_EQ(readBack.enabled, 1U);
-  EXPECT_EQ(readBack.host_fetch_cycles, 2U);
-
-  const std::uint32_t program[] = {(0x01U << 26U) | (1U << 16U) | 7U,
-                                   (0x0FU << 26U) | 0x03U};
-  ASSERT_EQ(lrSimLoadWords(sim, program, 2U, 0U), LR_SIM_OK);
-  EXPECT_EQ(lrSimRun(sim, 16U, 0), LR_SIM_OK);
-  lrSimTimingStats stats{};
-  ASSERT_EQ(lrSimGetTimingStats(sim, &stats), LR_SIM_OK);
-  EXPECT_EQ(stats.cycles, 6U);
-  EXPECT_EQ(stats.host_instructions, 2U);
-  EXPECT_EQ(stats.host_instruction_cycles, 2U);
-  EXPECT_EQ(stats.host_fetch_cycles, 4U);
-  ASSERT_EQ(lrSimResetTimingStats(sim), LR_SIM_OK);
-  ASSERT_EQ(lrSimGetTimingStats(sim, &stats), LR_SIM_OK);
-  EXPECT_EQ(stats.cycles, 0U);
-  ASSERT_EQ(lrSimSetTiming(sim, nullptr), LR_SIM_OK);
-  ASSERT_EQ(lrSimGetTiming(sim, &readBack), LR_SIM_OK);
-  EXPECT_EQ(readBack.enabled, 0U);
-  lrSimDestroy(sim);
-}
 } // namespace capi
 
-namespace timing {
+namespace cmodel {
 namespace {
 std::uint32_t encodeI(std::uint8_t opcode, std::uint8_t rs, std::uint8_t rt,
                       std::uint16_t imm) {
@@ -1403,126 +1357,198 @@ loongrisc::BusResponse readBus(loongrisc::Simulator& sim, std::uint32_t addr) {
 }
 } // namespace
 
-TEST(Timing, HostCyclesBreakDown) {
+TEST(Simulator, HostPipelineCyclesFollowStageAndMemoryLatency) {
   loongrisc::Simulator sim(64 * 1024);
+  loongrisc::SimulatorConfig config;
+  config.executeCycles = 1;
+  config.dramReadLatency = 4;
+  config.dramWriteLatency = 2;
+  config.mmioLatency = 2;
+  sim.setConfig(config);
   ASSERT_TRUE(sim.dram().store(16U, 4U, 0x1234U));
-  loongrisc::TimingConfig config;
-  config.enabled = true;
-  config.hostIssueCycles = 1;
-  config.hostFetchCycles = 2;
-  config.hostLoadStoreCycles = 3;
-  config.dramLatencyCycles = 5;
-  config.mmioLatencyCycles = 7;
-  config.busContentionCycles = 0;
-  config.engineStartCycles = 0;
-  sim.setTiming(config);
-  sim.loadProgramWords({encodeI(0x01, 0, 1, 16), encodeI(0x06, 1, 2, 0),
-                        encodeI(0x07, 1, 2, 4), halt()});
-  sim.run(8);
+  ASSERT_TRUE(
+      sim.loadProgramWords({encodeI(0x01, 0, 1, 16), encodeI(0x06, 1, 2, 0),
+                            encodeI(0x07, 1, 2, 4), halt()},
+                           0U));
+  ASSERT_TRUE(sim.runUntilHalt(1000U));
   EXPECT_EQ(sim.state().status, loongrisc::CoreStatus::Halted);
+  EXPECT_EQ(sim.state().pc, 16U);
+  EXPECT_EQ(sim.state().readReg(1), 16U);
   EXPECT_EQ(sim.state().readReg(2), 0x1234U);
-  EXPECT_EQ(readBus(sim, 20U).data, 0x1234U);
-  const loongrisc::TimingStats& stats = sim.timingStats();
-  EXPECT_EQ(stats.cycles, 28U);
-  EXPECT_EQ(stats.hostInstructions, 4U);
-  EXPECT_EQ(stats.hostInstructionCycles, 4U);
-  EXPECT_EQ(stats.hostFetchCycles, 8U);
-  EXPECT_EQ(stats.hostMemoryCycles, 16U);
+  std::uint32_t stored = 0;
+  ASSERT_TRUE(sim.dram().load(20U, 4U, &stored));
+  EXPECT_EQ(stored, 0x1234U);
+
+  const loongrisc::SimulatorStats& stats = sim.stats();
+  EXPECT_EQ(stats.cycles, 26U);
+  EXPECT_EQ(stats.instructionsRetired, 4U);
+  EXPECT_EQ(stats.hostFetchCycles, 16U);
+  EXPECT_EQ(stats.hostExecuteCycles, 4U);
+  EXPECT_EQ(stats.hostMemoryCycles, 6U);
   EXPECT_EQ(stats.hostMmioCycles, 0U);
-  EXPECT_EQ(stats.hostBusContentionCycles, 0U);
+  EXPECT_EQ(stats.hostStallCycles, 0U);
+  EXPECT_EQ(stats.busContentionCycles, 0U);
 }
 
-TEST(Timing, MmioLatencyAndBusContention) {
-  loongrisc::Simulator mmio(64 * 1024);
-  loongrisc::TimingConfig config;
-  config.enabled = true;
-  config.hostIssueCycles = 1;
-  config.hostFetchCycles = 2;
-  config.hostLoadStoreCycles = 3;
-  config.dramLatencyCycles = 11;
-  config.mmioLatencyCycles = 7;
-  config.busContentionCycles = 4;
-  config.engineStartCycles = 0;
-  mmio.setTiming(config);
-  mmio.loadProgramWords(
-      {encodeI(0x05, 0, 1, 0xFFFF), encodeI(0x06, 1, 2, 0), halt()});
-  mmio.run(8);
-  EXPECT_EQ(mmio.state().status, loongrisc::CoreStatus::Halted);
-  const loongrisc::TimingStats& mmioStats = mmio.timingStats();
-  EXPECT_EQ(mmioStats.cycles, 19U);
-  EXPECT_EQ(mmioStats.hostMmioCycles, 10U);
-  EXPECT_EQ(mmioStats.hostMemoryCycles, 0U);
-  EXPECT_EQ(mmioStats.hostBusContentionCycles, 0U);
-
-  loongrisc::Simulator busy(64 * 1024);
-  busy.loadProgramWords(
-      {encodeI(0x01, 0, 1, 0x100), encodeI(0x06, 1, 2, 0), halt()});
-  ASSERT_EQ(writeBus(busy, 0xFFFF1004U, 0x40U).status,
-            loongrisc::BusStatus::Ok);
-  ASSERT_EQ(writeBus(busy, 0xFFFF1008U, 4U).status, loongrisc::BusStatus::Ok);
-  ASSERT_EQ(writeBus(busy, 0xFFFF100CU, 2U).status, loongrisc::BusStatus::Ok);
-  ASSERT_EQ(writeBus(busy, 0xFFFF10F0U, 1U).status, loongrisc::BusStatus::Ok);
-  loongrisc::TimingConfig busyConfig = config;
-  busyConfig.dramLatencyCycles = 5;
-  busyConfig.dmaWordCycles = 1000;
-  busy.setTiming(busyConfig);
-  busy.run(8);
-  EXPECT_EQ(busy.state().status, loongrisc::CoreStatus::Halted);
-  const loongrisc::TimingStats& busyStats = busy.timingStats();
-  EXPECT_EQ(busyStats.cycles, 33U);
-  EXPECT_EQ(busyStats.hostFetchCycles, 6U);
-  EXPECT_EQ(busyStats.hostMemoryCycles, 8U);
-  EXPECT_EQ(busyStats.hostBusContentionCycles, 16U);
-  EXPECT_EQ(busyStats.dmaBusyCycles, 33U);
+TEST(Simulator, MmioUsesSeparateTargetLatency) {
+  loongrisc::Simulator sim(64 * 1024);
+  loongrisc::SimulatorConfig config;
+  config.executeCycles = 1;
+  config.dramReadLatency = 4;
+  config.mmioLatency = 2;
+  sim.setConfig(config);
+  ASSERT_TRUE(sim.loadProgramWords(
+      {encodeI(0x05, 0, 1, 0xFFFF), encodeI(0x06, 1, 2, 0), halt()}, 0U));
+  ASSERT_TRUE(sim.runUntilHalt(1000U));
+  EXPECT_EQ(sim.state().status, loongrisc::CoreStatus::Halted);
+  EXPECT_EQ(sim.state().readReg(2), 0x4C524143U);
+  const loongrisc::SimulatorStats& stats = sim.stats();
+  EXPECT_EQ(stats.cycles, 17U);
+  EXPECT_EQ(stats.instructionsRetired, 3U);
+  EXPECT_EQ(stats.hostFetchCycles, 12U);
+  EXPECT_EQ(stats.hostExecuteCycles, 3U);
+  EXPECT_EQ(stats.hostMemoryCycles, 0U);
+  EXPECT_EQ(stats.hostMmioCycles, 2U);
+  EXPECT_EQ(stats.hostStallCycles, 0U);
 }
 
-TEST(Timing, DeviceEngineCadence) {
-  loongrisc::Simulator dma(64 * 1024);
-  ASSERT_TRUE(dma.dram().store(0x200U, 4U, 0x11111111U));
-  ASSERT_TRUE(dma.dram().store(0x204U, 4U, 0x22222222U));
-  ASSERT_EQ(writeBus(dma, 0xFFFF1000U, 0x200U).status,
+TEST(Simulator, DmaFsmUsesStartDramAndSramPhases) {
+  loongrisc::Simulator fill(64 * 1024);
+  loongrisc::SimulatorConfig config;
+  config.engineStartCycles = 1;
+  config.dmaBeatCycles = 2;
+  config.dramReadLatency = 4;
+  config.dramWriteLatency = 2;
+  fill.setConfig(config);
+  fill.state().status = loongrisc::CoreStatus::Halted;
+  ASSERT_EQ(writeBus(fill, 0xFFFF1004U, 0x40U).status,
             loongrisc::BusStatus::Ok);
-  ASSERT_EQ(writeBus(dma, 0xFFFF1004U, 0x40U).status, loongrisc::BusStatus::Ok);
-  ASSERT_EQ(writeBus(dma, 0xFFFF1008U, 8U).status, loongrisc::BusStatus::Ok);
-  ASSERT_EQ(writeBus(dma, 0xFFFF100CU, 0U).status, loongrisc::BusStatus::Ok);
-  ASSERT_EQ(writeBus(dma, 0xFFFF10F0U, 1U).status, loongrisc::BusStatus::Ok);
-  loongrisc::TimingConfig config;
-  config.enabled = true;
-  config.engineStartCycles = 2;
-  config.dmaWordCycles = 2;
-  config.dramLatencyCycles = 1;
-  config.scalarInstructionCycles = 3;
-  dma.setTiming(config);
-  dma.advanceCycles(7);
-  EXPECT_EQ(readBus(dma, 0xFFFF10F4U).data,
+  ASSERT_EQ(writeBus(fill, 0xFFFF1008U, 8U).status, loongrisc::BusStatus::Ok);
+  ASSERT_EQ(writeBus(fill, 0xFFFF100CU, 2U).status, loongrisc::BusStatus::Ok);
+  ASSERT_EQ(writeBus(fill, 0xFFFF1010U, 0xAABBCCDDU).status,
+            loongrisc::BusStatus::Ok);
+  ASSERT_EQ(writeBus(fill, 0xFFFF10F0U, 1U).status, loongrisc::BusStatus::Ok);
+  fill.runCycles(4U);
+  EXPECT_EQ(readBus(fill, 0xFFFF10F4U).data,
             static_cast<std::uint32_t>(loongrisc::EngineState::Busy));
-  dma.advanceCycles(1);
-  EXPECT_EQ(readBus(dma, 0xFFFF10F4U).data,
+  fill.tick();
+  EXPECT_EQ(readBus(fill, 0xFFFF10F4U).data,
             static_cast<std::uint32_t>(loongrisc::EngineState::Done));
+  EXPECT_EQ(fill.stats().dmaBusyCycles, 5U);
+  EXPECT_EQ(fill.stats().sramDmaCycles, 4U);
+  EXPECT_EQ(fill.stats().sramPortCycles, 4U);
   std::uint32_t value = 0;
-  EXPECT_EQ(dma.sram().readWord(0x44U, &value), loongrisc::SramStatus::Ok);
-  EXPECT_EQ(value, 0x22222222U);
-  EXPECT_EQ(dma.timingStats().cycles, 8U);
-  EXPECT_EQ(dma.timingStats().dmaBusyCycles, 8U);
+  ASSERT_EQ(fill.sram().readWord(0x44U, &value), loongrisc::SramStatus::Ok);
+  EXPECT_EQ(value, 0xAABBCCDDU);
 
-  loongrisc::Simulator scalar(64 * 1024);
-  ASSERT_EQ(scalar.sram().writeWord(0U, encodeI(0x01, 0, 1, 7)),
-            loongrisc::SramStatus::Ok);
-  ASSERT_EQ(scalar.sram().writeWord(4U, halt()), loongrisc::SramStatus::Ok);
-  ASSERT_EQ(writeBus(scalar, 0xFFFF4000U, 0U).status, loongrisc::BusStatus::Ok);
-  ASSERT_EQ(writeBus(scalar, 0xFFFF4004U, 0x200U).status,
+  loongrisc::Simulator h2d(64 * 1024);
+  h2d.setConfig(config);
+  h2d.state().status = loongrisc::CoreStatus::Halted;
+  ASSERT_TRUE(h2d.dram().store(0x200U, 4U, 0x11223344U));
+  ASSERT_EQ(writeBus(h2d, 0xFFFF1000U, 0x200U).status,
             loongrisc::BusStatus::Ok);
-  ASSERT_EQ(writeBus(scalar, 0xFFFF4018U, 0U).status, loongrisc::BusStatus::Ok);
-  ASSERT_EQ(writeBus(scalar, 0xFFFF401CU, 8U).status, loongrisc::BusStatus::Ok);
-  ASSERT_EQ(writeBus(scalar, 0xFFFF40F0U, 1U).status, loongrisc::BusStatus::Ok);
-  loongrisc::TimingConfig scalarConfig = config;
-  scalar.setTiming(scalarConfig);
-  scalar.advanceCycles(7);
-  EXPECT_EQ(readBus(scalar, 0xFFFF40F4U).data,
+  ASSERT_EQ(writeBus(h2d, 0xFFFF1004U, 0x40U).status, loongrisc::BusStatus::Ok);
+  ASSERT_EQ(writeBus(h2d, 0xFFFF1008U, 4U).status, loongrisc::BusStatus::Ok);
+  ASSERT_EQ(writeBus(h2d, 0xFFFF100CU, 0U).status, loongrisc::BusStatus::Ok);
+  ASSERT_EQ(writeBus(h2d, 0xFFFF10F0U, 1U).status, loongrisc::BusStatus::Ok);
+  h2d.runCycles(6U);
+  EXPECT_EQ(readBus(h2d, 0xFFFF10F4U).data,
             static_cast<std::uint32_t>(loongrisc::EngineState::Busy));
-  scalar.advanceCycles(1);
-  EXPECT_EQ(readBus(scalar, 0xFFFF40F4U).data,
+  h2d.tick();
+  EXPECT_EQ(readBus(h2d, 0xFFFF10F4U).data,
             static_cast<std::uint32_t>(loongrisc::EngineState::Done));
-  EXPECT_EQ(readBus(scalar, 0xFFFF4020U).data, 7U);
+  EXPECT_EQ(h2d.stats().dmaBusyCycles, 7U);
+  EXPECT_EQ(h2d.stats().sramDmaCycles, 2U);
+  ASSERT_EQ(h2d.sram().readWord(0x40U, &value), loongrisc::SramStatus::Ok);
+  EXPECT_EQ(value, 0x11223344U);
 }
-} // namespace timing
+
+TEST(Simulator, DmaH2dPaysDramLatencyPerWord) {
+  loongrisc::Simulator sim(64 * 1024);
+  loongrisc::SimulatorConfig config;
+  config.engineStartCycles = 1;
+  config.dmaBeatCycles = 2;
+  config.dramReadLatency = 4;
+  config.dramWriteLatency = 2;
+  sim.setConfig(config);
+  sim.state().status = loongrisc::CoreStatus::Halted;
+  ASSERT_TRUE(sim.dram().store(0x200U, 4U, 0x11111111U));
+  ASSERT_TRUE(sim.dram().store(0x204U, 4U, 0x22222222U));
+  ASSERT_EQ(writeBus(sim, 0xFFFF1000U, 0x200U).status,
+            loongrisc::BusStatus::Ok);
+  ASSERT_EQ(writeBus(sim, 0xFFFF1004U, 0x40U).status, loongrisc::BusStatus::Ok);
+  ASSERT_EQ(writeBus(sim, 0xFFFF1008U, 8U).status, loongrisc::BusStatus::Ok);
+  ASSERT_EQ(writeBus(sim, 0xFFFF100CU, 0U).status, loongrisc::BusStatus::Ok);
+  ASSERT_EQ(writeBus(sim, 0xFFFF10F0U, 1U).status, loongrisc::BusStatus::Ok);
+
+  for (std::uint32_t i = 0; i < 32U; ++i) {
+    sim.tick();
+    if (readBus(sim, 0xFFFF10F4U).data ==
+        static_cast<std::uint32_t>(loongrisc::EngineState::Done)) {
+      break;
+    }
+  }
+  EXPECT_EQ(readBus(sim, 0xFFFF10F4U).data,
+            static_cast<std::uint32_t>(loongrisc::EngineState::Done));
+  // Start(1) + 每字 Dram(4) + Sram(2)，两个字 = 13。
+  EXPECT_EQ(sim.stats().dmaBusyCycles, 13U);
+  EXPECT_EQ(sim.stats().sramDmaCycles, 4U);
+  std::uint32_t value = 0;
+  ASSERT_EQ(sim.sram().readWord(0x40U, &value), loongrisc::SramStatus::Ok);
+  EXPECT_EQ(value, 0x11111111U);
+  ASSERT_EQ(sim.sram().readWord(0x44U, &value), loongrisc::SramStatus::Ok);
+  EXPECT_EQ(value, 0x22222222U);
+}
+
+TEST(Simulator, DmaDramAccessStallsHostFetch) {
+  loongrisc::Simulator sim(64 * 1024);
+  loongrisc::SimulatorConfig config;
+  config.executeCycles = 1;
+  config.dramReadLatency = 4;
+  config.dramWriteLatency = 2;
+  config.engineStartCycles = 1;
+  config.dmaBeatCycles = 100;
+  sim.setConfig(config);
+  ASSERT_TRUE(sim.dram().store(0x200U, 4U, 0x55667788U));
+  ASSERT_EQ(writeBus(sim, 0xFFFF1000U, 0x200U).status,
+            loongrisc::BusStatus::Ok);
+  ASSERT_EQ(writeBus(sim, 0xFFFF1004U, 0x40U).status, loongrisc::BusStatus::Ok);
+  ASSERT_EQ(writeBus(sim, 0xFFFF1008U, 4U).status, loongrisc::BusStatus::Ok);
+  ASSERT_EQ(writeBus(sim, 0xFFFF100CU, 0U).status, loongrisc::BusStatus::Ok);
+  ASSERT_EQ(writeBus(sim, 0xFFFF10F0U, 1U).status, loongrisc::BusStatus::Ok);
+  // 先让 DMA 进入 DRAM 阶段，再开始 Host 取指。
+  sim.runCycles(2U);
+  sim.resetStats();
+  ASSERT_TRUE(sim.loadProgramWords({encodeI(0x01, 0, 1, 7), halt()}, 0U));
+  ASSERT_TRUE(sim.runUntilHalt(1000U));
+  EXPECT_EQ(sim.state().status, loongrisc::CoreStatus::Halted);
+  EXPECT_EQ(sim.state().readReg(1), 7U);
+
+  const loongrisc::SimulatorStats& stats = sim.stats();
+  EXPECT_EQ(stats.cycles, 13U);
+  EXPECT_EQ(stats.instructionsRetired, 2U);
+  EXPECT_EQ(stats.hostFetchCycles, 11U);
+  EXPECT_EQ(stats.hostExecuteCycles, 2U);
+  EXPECT_EQ(stats.hostStallCycles, 3U);
+  EXPECT_EQ(stats.fetchStallCycles, 3U);
+  EXPECT_EQ(stats.busContentionCycles, 3U);
+  EXPECT_EQ(stats.dmaBusyCycles, 13U);
+}
+
+TEST(Simulator, FaultStopsAtExecuteStage) {
+  loongrisc::Simulator sim(64 * 1024);
+  loongrisc::SimulatorConfig config;
+  config.executeCycles = 2;
+  config.dramReadLatency = 3;
+  sim.setConfig(config);
+  ASSERT_TRUE(sim.loadProgramWords({0xFFFFFFFFU}, 0U));
+  ASSERT_TRUE(sim.runUntilHalt(100U));
+  EXPECT_EQ(sim.state().status, loongrisc::CoreStatus::Fault);
+  EXPECT_EQ(sim.state().faultCause, loongrisc::FaultCause::IllegalInstruction);
+  const loongrisc::SimulatorStats& stats = sim.stats();
+  EXPECT_EQ(stats.cycles, 5U);
+  EXPECT_EQ(stats.hostFetchCycles, 3U);
+  EXPECT_EQ(stats.hostExecuteCycles, 2U);
+  EXPECT_EQ(stats.instructionsRetired, 0U);
+}
+} // namespace cmodel

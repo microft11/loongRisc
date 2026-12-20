@@ -1,15 +1,13 @@
 #include "capi/loongrisc_sim.h"
 
-#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <fstream>
-#include <limits>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
-#include "engine/executor.h"
+#include "cmodel/cmodel.h"
 
 struct lrSim {
   loongrisc::Simulator* impl = nullptr;
@@ -146,23 +144,21 @@ lrSimResult dmaTransfer(lrSim* sim, std::uint32_t dram, std::uint32_t sram,
   if (status == static_cast<std::uint32_t>(loongrisc::EngineState::Error)) {
     return LR_SIM_ERROR_DEVICE;
   }
-  std::uint64_t maxCycles = bytes / 4U + 1U;
-  if (sim->impl->timing().enabled) {
-    const loongrisc::TimingConfig& timing = sim->impl->timing();
-    const std::uint64_t beatPeriod =
-        static_cast<std::uint64_t>(std::max(1U, timing.dmaWordCycles)) +
-        (direction == 2U ? 0U : timing.dramLatencyCycles);
-    const std::uint64_t required =
-        static_cast<std::uint64_t>(bytes / 4U) * beatPeriod +
-        timing.engineStartCycles + 8U;
-    maxCycles = std::min<std::uint64_t>(
-        required, std::numeric_limits<std::uint32_t>::max());
-  }
+  const loongrisc::SimulatorConfig& config = sim->impl->config();
+  const std::uint32_t words = bytes / 4U;
+  const std::uint32_t beat =
+      config.dmaBeatCycles == 0U ? 1U : config.dmaBeatCycles;
+  const std::uint32_t dramLatency = direction == 0U   ? config.dramReadLatency
+                                    : direction == 1U ? config.dramWriteLatency
+                                                      : 0U;
+  const std::uint64_t maxTicks =
+      static_cast<std::uint64_t>(config.engineStartCycles) +
+      static_cast<std::uint64_t>(words) * (beat + dramLatency) + 8U;
   for (std::uint64_t tick = 0;
-       tick < maxCycles &&
+       tick < maxTicks &&
        status == static_cast<std::uint32_t>(loongrisc::EngineState::Busy);
        ++tick) {
-    sim->impl->advanceCycles(1U);
+    sim->impl->tick();
     status = readMmio(sim, kDmaStatus);
   }
   if (status == static_cast<std::uint32_t>(loongrisc::EngineState::Error)) {
@@ -209,51 +205,6 @@ lrSimResult checkRange(std::uint32_t addr, std::uint32_t bytes,
     return LR_SIM_ERROR_OUT_OF_RANGE;
   }
   return LR_SIM_OK;
-}
-void timingToC(const loongrisc::TimingConfig& timing, lrSimTimingConfig* out) {
-  out->enabled = timing.enabled ? 1U : 0U;
-  out->host_issue_cycles = timing.hostIssueCycles;
-  out->host_fetch_cycles = timing.hostFetchCycles;
-  out->host_load_store_cycles = timing.hostLoadStoreCycles;
-  out->dram_latency_cycles = timing.dramLatencyCycles;
-  out->mmio_latency_cycles = timing.mmioLatencyCycles;
-  out->bus_contention_cycles = timing.busContentionCycles;
-  out->dma_word_cycles = timing.dmaWordCycles;
-  out->scalar_instruction_cycles = timing.scalarInstructionCycles;
-  out->matrix_mac_cycles = timing.matrixMacCycles;
-  out->vector_element_cycles = timing.vectorElementCycles;
-  out->engine_start_cycles = timing.engineStartCycles;
-}
-
-loongrisc::TimingConfig timingFromC(const lrSimTimingConfig& in) {
-  loongrisc::TimingConfig timing;
-  timing.enabled = in.enabled != 0U;
-  timing.hostIssueCycles = in.host_issue_cycles;
-  timing.hostFetchCycles = in.host_fetch_cycles;
-  timing.hostLoadStoreCycles = in.host_load_store_cycles;
-  timing.dramLatencyCycles = in.dram_latency_cycles;
-  timing.mmioLatencyCycles = in.mmio_latency_cycles;
-  timing.busContentionCycles = in.bus_contention_cycles;
-  timing.dmaWordCycles = in.dma_word_cycles;
-  timing.scalarInstructionCycles = in.scalar_instruction_cycles;
-  timing.matrixMacCycles = in.matrix_mac_cycles;
-  timing.vectorElementCycles = in.vector_element_cycles;
-  timing.engineStartCycles = in.engine_start_cycles;
-  return timing;
-}
-
-void statsToC(const loongrisc::TimingStats& stats, lrSimTimingStats* out) {
-  out->cycles = stats.cycles;
-  out->host_instructions = stats.hostInstructions;
-  out->host_instruction_cycles = stats.hostInstructionCycles;
-  out->host_fetch_cycles = stats.hostFetchCycles;
-  out->host_memory_cycles = stats.hostMemoryCycles;
-  out->host_mmio_cycles = stats.hostMmioCycles;
-  out->host_bus_contention_cycles = stats.hostBusContentionCycles;
-  out->dma_busy_cycles = stats.dmaBusyCycles;
-  out->matrix_busy_cycles = stats.matrixBusyCycles;
-  out->vector_busy_cycles = stats.vectorBusyCycles;
-  out->scalar_busy_cycles = stats.scalarBusyCycles;
 }
 } // namespace
 
@@ -351,29 +302,21 @@ lrSimResult lrSimLoadWords(lrSim* sim, const std::uint32_t* words,
     return range;
   }
   std::vector<std::uint32_t> program(words, words + count);
-  sim->impl->loadProgramWords(program, base);
-  if (sim->impl->state().status == loongrisc::CoreStatus::Fault) {
+  if (!sim->impl->loadProgramWords(program, base)) {
     return LR_SIM_ERROR_OUT_OF_RANGE;
   }
   return LR_SIM_OK;
 }
 
-lrSimResult lrSimRun(lrSim* sim, std::uint32_t max_steps, int trace) {
+lrSimResult lrSimRun(lrSim* sim, std::uint32_t max_cycles, int trace) {
   if (sim == nullptr || sim->impl == nullptr) {
     return LR_SIM_ERROR_INVALID_ARGUMENT;
   }
-  const loongrisc::HostCore& state = sim->impl->state();
-  for (std::uint32_t step = 0;
-       step < max_steps && state.status == loongrisc::CoreStatus::Running;
-       ++step) {
-    if (!sim->impl->step(trace != 0)) {
-      break;
-    }
-  }
-  if (state.status == loongrisc::CoreStatus::Halted) {
+  sim->impl->runUntilHalt(max_cycles, trace != 0);
+  if (sim->impl->state().status == loongrisc::CoreStatus::Halted) {
     return LR_SIM_OK;
   }
-  if (state.status == loongrisc::CoreStatus::Fault) {
+  if (sim->impl->state().status == loongrisc::CoreStatus::Fault) {
     return LR_SIM_ERROR_CORE_FAULT;
   }
   return LR_SIM_ERROR_TIMEOUT;
@@ -386,63 +329,10 @@ lrSimResult lrSimStep(lrSim* sim, int trace) {
   if (sim->impl->state().status != loongrisc::CoreStatus::Running) {
     return LR_SIM_ERROR_INVALID_ARGUMENT;
   }
-  sim->impl->step(trace != 0);
+  sim->impl->tick(trace != 0);
   return sim->impl->state().status == loongrisc::CoreStatus::Fault
              ? LR_SIM_ERROR_CORE_FAULT
              : LR_SIM_OK;
-}
-
-lrSimResult lrSimDefaultTimingConfig(lrSimTimingConfig* config) {
-  if (config == nullptr) {
-    return LR_SIM_ERROR_INVALID_ARGUMENT;
-  }
-  timingToC(loongrisc::TimingConfig{}, config);
-  return LR_SIM_OK;
-}
-
-lrSimResult lrSimSetTiming(lrSim* sim, const lrSimTimingConfig* config) {
-  if (sim == nullptr || sim->impl == nullptr) {
-    return LR_SIM_ERROR_INVALID_ARGUMENT;
-  }
-  if (config == nullptr) {
-    loongrisc::TimingConfig disabled;
-    sim->impl->setTiming(disabled);
-    return LR_SIM_OK;
-  }
-  sim->impl->setTiming(timingFromC(*config));
-  return LR_SIM_OK;
-}
-
-lrSimResult lrSimGetTiming(const lrSim* sim, lrSimTimingConfig* config) {
-  if (sim == nullptr || sim->impl == nullptr || config == nullptr) {
-    return LR_SIM_ERROR_INVALID_ARGUMENT;
-  }
-  timingToC(sim->impl->timing(), config);
-  return LR_SIM_OK;
-}
-
-lrSimResult lrSimGetTimingStats(const lrSim* sim, lrSimTimingStats* stats) {
-  if (sim == nullptr || sim->impl == nullptr || stats == nullptr) {
-    return LR_SIM_ERROR_INVALID_ARGUMENT;
-  }
-  statsToC(sim->impl->timingStats(), stats);
-  return LR_SIM_OK;
-}
-
-lrSimResult lrSimResetTimingStats(lrSim* sim) {
-  if (sim == nullptr || sim->impl == nullptr) {
-    return LR_SIM_ERROR_INVALID_ARGUMENT;
-  }
-  sim->impl->resetTimingStats();
-  return LR_SIM_OK;
-}
-
-lrSimResult lrSimAdvanceCycles(lrSim* sim, uint64_t cycles) {
-  if (sim == nullptr || sim->impl == nullptr) {
-    return LR_SIM_ERROR_INVALID_ARGUMENT;
-  }
-  sim->impl->advanceCycles(cycles);
-  return LR_SIM_OK;
 }
 
 lrSimResult lrSimGetState(const lrSim* sim, lrSimState* state) {
@@ -652,7 +542,7 @@ lrSimResult lrSimTick(lrSim* sim, std::uint32_t ticks) {
   if (sim == nullptr || sim->impl == nullptr) {
     return LR_SIM_ERROR_INVALID_ARGUMENT;
   }
-  sim->impl->advanceCycles(ticks);
+  sim->impl->runCycles(ticks);
   return LR_SIM_OK;
 }
 

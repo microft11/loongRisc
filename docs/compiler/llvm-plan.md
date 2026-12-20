@@ -1,10 +1,18 @@
 # LoongRisc LLVM 精简与编译器实现计划
 
-- 状态：执行基线（v0.2，保留 Clang 前端）
+- 状态：执行基线（v0.3，保留 Clang 前端；桌面 `compiler/` 精简已完成）
 - 日期：2026-12-19
-- 上游基线：`llvmorg-17.0.6`
+- 上游基线：实际拉取 llvm-project main（`24.0.0git`）；早期选型对比中的 17.0.6 方案见 §2.1
 - 关联规范：`docs/compiler/compiler-spec.md`、`docs/programming/cuda-style-impl-spec.md`、`docs/isa/isa-spec.md`、`docs/device/scalar-core-spec.md`
 - 定位：本文件是编译器方向的总路线；行为约束仍以各规范为准。
+
+## 0. 精简进度记录（2026-12-19）
+
+- 实际工作树：`/Users/ls/Desktop/compiler`（来源 `llvm-project-main.zip`，版本 `24.0.0git`，不再使用 §2.1 的 17.0.6 拉取命令）。
+- 已完成 M0/M1：保留 Clang 前端，删除全部 LLVM 后端实现、其它子项目、测试/文档/示例、JIT 和无关工具，删除 `.git*`/`.github`/`.ci` 等元数据；源码约 4.3GB -> 155MB。
+- 保留工具：`clang`（IR/前端）、`opt`、`llc`、`llvm-as`、`llvm-dis`、`llvm-mc`、`llvm-objdump`、`llvm-config`、`llvm-tblgen`、`clang-tblgen`、`FileCheck`/`not` 等。
+- 当前验证：`clang -S -emit-llvm`、`opt -passes='default<O2>'`、`opt -passes=mem2reg`、`llvm-as/llvm-dis` 均通过；因尚未加入 LoongRisc 后端，`clang -c`/`llc` 暂无可注册目标。
+- 详细保留/删除清单、适配修改和构建命令见桌面精简树内 `SLIM_NOTES.md` 与 `README.md`。
 
 ## 1. 目标与非目标
 

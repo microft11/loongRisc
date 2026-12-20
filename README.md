@@ -28,7 +28,10 @@ LoongRisc 仿真器开发仓库。
 
 - `simulator/`：仿真器代码（按模块拆分，`.h/.cc` 同目录，分层 CMake）
 - `simulator/test/`：仿真器测试。`sim_ut.cc` 覆盖指令、总线、存储和各 Engine，`e2e_ut.cc` 覆盖端到端闭环
-- `simulator/timing/`：可配置性能时序模型
+- `simulator/functional/`：功能黄金模型（无 SystemC、无时序）。每个硬件单元一个纯功能类：`host_core`/`host_memory`/`device_sram`/`system_bus`/`dma_engine`/`scalar_core`/`vector_engine`/`matrix_engine`/`accelerator`，顶层 `FunctionalModel`
+- `simulator/cmodel/`：SystemC 周期模型。每个 `sc_module` 一个文件：`host_core_module`/`dram_module`/`sram_module`/`system_bus_module`/`mmio_module`/`dma_module`/`matrix_module`/`vector_module`/`scalar_module`/`device_module`，顶层 `Simulator`（`cmodel.cc` 只做装配）
+- `simulator/isa/`：纯 ISA 解码（共享）
+- `simulator/image/`：镜像加载（共享）
 
 ## clangd
 
@@ -36,18 +39,18 @@ LoongRisc 仿真器开发仓库。
 
 ## 运行镜像
 
-`loongrisc_sim` 接受小端原始 bin，或 ELF32 可执行文件。bin 默认从地址 0 开始执行；ELF 按程序头加载，并从 `e_entry` 进入。
+`loongrisc_sim` 使用 cmodel `Simulator` 运行镜像，接受小端原始 bin，或 ELF32 可执行文件。bin 默认从地址 0 开始执行；ELF 按程序头加载，并从 `e_entry` 进入。
 
 ```bash
 ./build/simulator/app/loongrisc_sim program.bin --trace
-./build/simulator/app/loongrisc_sim program.elf --steps 100000 --timing --dump 0x0:64
+./build/simulator/app/loongrisc_sim program.elf --steps 100000 --dump 0x0:64
 ```
 
-`--base` 只用于原始 bin。停在 `HALT` 时进程返回 0，并打印 PC 和寄存器。
+`--base` 只用于原始 bin；`--steps` 是最多推进的全局时钟周期数。停在 `HALT` 时进程返回 0，并打印 PC 和寄存器。
 
 ## C API
 
-公开头文件为 `simulator/capi/loongrisc_sim.h`，提供 C ABI，便于 Runtime 用例或 Host 端测试直接驱动仿真器。
+公开头文件为 `simulator/capi/loongrisc_sim.h`，提供 C ABI，封装 cmodel `Simulator`，便于 Runtime 用例或 Host 端测试直接驱动仿真器。
 
 ```c
 #include <stdint.h>
@@ -84,29 +87,36 @@ int main(void) {
 
 - 生命周期：`lrSimCreate/lrSimDestroy`
 - 镜像：`lrSimLoadImage/lrSimLoadImageFile/lrSimLoadWords`
-- 执行：`lrSimRun/lrSimStep/lrSimTick`
+- 执行：`lrSimRun`（最多推进的周期数）、`lrSimStep`（推进一个全局时钟周期）、`lrSimTick`（推进指定周期数）
 - 状态：`lrSimGetState/lrSimGetRegister/lrSimSetRegister`
 - 内存：`lrSimReadDram*/lrSimWriteDram*`、`lrSimReadSram*/lrSimWriteSram*`
 - 总线：`lrSimBusRead/lrSimBusWrite/lrSimMmioRead32/lrSimMmioWrite32`
 - Device 辅助：`lrSimDeviceReset`、`lrSimDmaCopyToSram/lrSimDmaCopyFromSram/lrSimDmaFillSram`
 
-CMake 目标为 `loongrisc_capi`。C 代码调用时用 C++ 链接器链接静态库即可。
+CMake 目标为 `loongrisc_capi` 和 `loongrisc_cmodel`。C 代码调用时用 C++ 链接器链接静态库即可。同一进程内请顺序创建和使用 `lrSim` 实例，因为它们共享 SystemC 运行时。
 
-### 性能时序模型
+### Simulator 周期模型（SystemC/TLM-2.0）
 
-默认保持功能仿真。通过 `lrSimDefaultTimingConfig` + `lrSimSetTiming` 或命令行 `--timing` 开启后，可按配置统计 Host、总线仲裁、存储和 Device Engine 周期：
+`Simulator` 是 cmodel 实现，位于 `simulator/cmodel/`，构建目标为 `loongrisc_cmodel`。Host 通过 TLM-2.0 socket 经 SystemBus 访问 DRAM/MMIO，`DeviceModule`（`simulator/device/`，目标 `loongrisc_device`）由 `sc_clock` 驱动单端口 SRAM 仲裁和 Engine FSM，各 Engine（`DmaModule/MatrixModule/VectorModule/ScalarModule`）都是 `sc_module` 并持有自己的时序。功能语义与功能黄金模型 `FunctionalModel`（`simulator/functional/functional_model.h`，目标 `loongrisc_functional`）共用 `decoder`、`host_ops` 和功能 Engine 实现。
 
-```c
-lrSimTimingConfig timing;
-lrSimDefaultTimingConfig(&timing);
-timing.enabled = 1U;
-lrSimSetTiming(sim, &timing);
-lrSimRun(sim, 100000U, 0);
-lrSimTimingStats stats;
-lrSimGetTimingStats(sim, &stats);
+构建需要 SystemC 3.0 和 TLM-2.0，macOS 可用 `brew install systemc` 安装。
+
+```cpp
+#include "cmodel/cmodel.h"
+
+loongrisc::Simulator model(16 * 1024 * 1024);
+loongrisc::SimulatorConfig config;
+config.dramReadLatency = 4;
+config.matrixMacCycles = 2;
+model.setConfig(config);
+model.loadImage(image);
+model.runUntilHalt(1000000U);
+const loongrisc::SimulatorStats& stats = model.stats();
+// stats.cycles / hostFetchCycles / hostStallCycles / busContentionCycles /
+// sramPortCycles / matrixBusyCycles / scalarStallCycles ...
 ```
 
-周期字段和计算规则见 `docs/simulator/simulator-spec.md` 第 7.1 节。
+配置字段、仲裁规则和周期统计见 `docs/simulator/simulator-spec.md` 第 7.1 节。
 
 ## 运行测试
 

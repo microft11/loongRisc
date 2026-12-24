@@ -1,0 +1,4 @@
+# compiler 目录下源码的 clangd 配置：使用 build-compiler.sh 生成的编译数据库。
+# 相对路径以本文件所在目录（compiler/）为基准。
+CompileFlags:
+  CompilationDatabase: ../build/llvm

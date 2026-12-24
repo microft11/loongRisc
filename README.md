@@ -26,6 +26,8 @@ LoongRisc 仿真器开发仓库。
 
 ## 代码结构
 
+- `compiler/`：精简后的 LLVM + Clang 开发树（保留通用 LLVM 核心和 Clang 前端，删除全部现有后端；说明与适配记录见 `compiler/README.md`、`compiler/SLIM_NOTES.md`）
+- `scripts/build-compiler.sh`：配置并构建 `compiler/` 到 `build/llvm/`，同时生成 `build/llvm/compile_commands.json` 供 clangd 使用
 - `simulator/`：仿真器代码（按模块拆分，`.h/.cc` 同目录，分层 CMake）
 - `simulator/test/`：仿真器测试。`sim_ut.cc` 覆盖指令、总线、存储和各 Engine，`e2e_ut.cc` 覆盖端到端闭环
 - `simulator/functional/`：功能黄金模型（无 SystemC、无时序）。每个硬件单元一个纯功能类：`host_core`/`host_memory`/`device_sram`/`system_bus`/`dma_engine`/`scalar_core`/`vector_engine`/`matrix_engine`/`accelerator`，顶层 `FunctionalModel`
@@ -35,7 +37,9 @@ LoongRisc 仿真器开发仓库。
 
 ## clangd
 
-配置在 `.clangd`：使用相对路径 `CompilationDatabase: build`。首次配置工程后执行 `cmake -S . -B build` 会生成 `build/compile_commands.json`，无需在 `.clangd` 里写绝对路径或 `${CMAKE_SOURCE_DIR}`。
+- 仓库根 `.clangd`：使用相对路径 `CompilationDatabase: build`，首次配置仿真器后执行 `cmake -S . -B build` 会生成 `build/compile_commands.json`。
+- `compiler/.clangd`：使用相对路径 `CompilationDatabase: ../build/llvm`，执行 `scripts/build-compiler.sh` 会生成 `build/llvm/compile_commands.json`，clangd 会自动索引 `compiler/` 下的 LLVM/Clang 源码。
+- 无需在 `.clangd` 里写绝对路径或 `${CMAKE_SOURCE_DIR}`。
 
 ## 运行镜像
 

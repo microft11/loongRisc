@@ -1,18 +1,19 @@
 # LoongRisc LLVM 精简与编译器实现计划
 
-- 状态：执行基线（v0.3，保留 Clang 前端；桌面 `compiler/` 精简已完成）
+- 状态：执行基线（v0.4，保留 Clang 前端；`compiler/` 已移入仓库并接入构建脚本）
 - 日期：2026-12-19
 - 上游基线：实际拉取 llvm-project main（`24.0.0git`）；早期选型对比中的 17.0.6 方案见 §2.1
 - 关联规范：`docs/compiler/compiler-spec.md`、`docs/programming/cuda-style-impl-spec.md`、`docs/isa/isa-spec.md`、`docs/device/scalar-core-spec.md`
 - 定位：本文件是编译器方向的总路线；行为约束仍以各规范为准。
 
-## 0. 精简进度记录（2026-12-19）
+## 0. 精简进度记录（2026-12-19，2026-12-25 移入仓库）
 
-- 实际工作树：`/Users/ls/Desktop/compiler`（来源 `llvm-project-main.zip`，版本 `24.0.0git`，不再使用 §2.1 的 17.0.6 拉取命令）。
+- 实际工作树：仓库内 `compiler/`（`compiler/llvm/`、`compiler/clang/`、`compiler/cmake/`、`compiler/third-party/`；来源 `llvm-project-main.zip`，版本 `24.0.0git`，不再使用 §2.1 的 17.0.6 拉取命令）。
 - 已完成 M0/M1：保留 Clang 前端，删除全部 LLVM 后端实现、其它子项目、测试/文档/示例、JIT 和无关工具，删除 `.git*`/`.github`/`.ci` 等元数据；源码约 4.3GB -> 155MB。
 - 保留工具：`clang`（IR/前端）、`opt`、`llc`、`llvm-as`、`llvm-dis`、`llvm-mc`、`llvm-objdump`、`llvm-config`、`llvm-tblgen`、`clang-tblgen`、`FileCheck`/`not` 等。
 - 当前验证：`clang -S -emit-llvm`、`opt -passes='default<O2>'`、`opt -passes=mem2reg`、`llvm-as/llvm-dis` 均通过；因尚未加入 LoongRisc 后端，`clang -c`/`llc` 暂无可注册目标。
-- 详细保留/删除清单、适配修改和构建命令见桌面精简树内 `SLIM_NOTES.md` 与 `README.md`。
+- 构建与索引：`scripts/build-compiler.sh` 配置并构建 `build/llvm/`，同时生成 `build/llvm/compile_commands.json`；`compiler/.clangd` 指向该编译数据库，用于 clangd 索引。
+- 详细保留/删除清单、适配修改和构建命令见 `compiler/SLIM_NOTES.md` 与 `compiler/README.md`。
 
 ## 1. 目标与非目标
 
@@ -47,7 +48,7 @@
 | Clang 扩展方式 | 在树内修改 Clang，修改集中在 TargetInfo/Driver/Attr/Parser/Sema/CodeGen，并由 LoongRisc 目标或 LangOpt 隔离 | `<<<1,1>>>` 需要新 AST 节点和解析器支持，纯 Clang 插件难以覆盖；树内修改可直接复用 CUDA/HIP 的现有实现模式 |
 | builtin 分层 | Clang builtin 声明与 CodeGen 只产出目标 intrinsic；后端专用 IR Pass 展开为 MMIO/FENCE/轮询/`HALT` | MMIO 地址、寄存器偏移和指令序列不进入前端；便于 `opt` 测试和保持副作用 |
 | 指令选择 | 先做 SelectionDAG，不做 GlobalISel/FastISel | 一条路径足够跑通全链路，后续再按需扩展 |
-| 代码组织 | 精简 LLVM+Clang 工作树与主仓库分离 | 避免巨型上游源码进入 `loongRisc` 主仓库；自研驱动包装、编译器 runtime、最小链接器和测试放主仓库 |
+| 代码组织 | 精简 LLVM+Clang 工作树直接放入主仓库 `compiler/` 统一管理；自研驱动包装、编译器 runtime、最小链接器和测试放 `compiler/loongrisc/` | 单仓库便于连续学习和演进；LLVM/Clang 源码与自研代码边界清晰，构建目录 `build/` 不入库 |
 | 链接产物 | `llc`/`llvm-mc`/Clang 产出 ELF32，自研最小链接器产出 ELF/raw bin | v1 不移植 LLD；最小链接器同时便于学习重定位和布局 |
 | 源码构建模式 | 单文件双遍编译：`--device`（`lr32s`）只生成 kernel/`__device__` 代码，`--host`（`lr32i`）生成 Host 代码和 launch 降级 | 保持 CUDA 风格单源体验；kernel image 作为独立资产由驱动生成并嵌入 Host 程序 |
 
@@ -67,50 +68,61 @@
 
 ## 3. 工作区与构建
 
-### 3.1 建议目录
+### 3.1 目录结构
 
 ```txt
 loongRisc/
 ├── docs/compiler/llvm-plan.md     # 本计划
+├── scripts/build-compiler.sh      # 配置并构建 LLVM/Clang，生成 compile_commands.json
 ├── compiler/
-│   ├── llvm/                      # 精简后的 LLVM 17.0.6 工作树（含 clang/，独立 git 仓库，建议由主仓库 .gitignore 排除）
-│   └── loongrisc/                 # 编译器 runtime 头文件/实现、驱动包装、最小链接器、测试
-├── build/llvm/                    # LLVM+Clang 独立构建目录（已被主仓库忽略）
+│   ├── llvm/                      # 精简后的 LLVM 源码根（CMake 入口：compiler/llvm/CMakeLists.txt）
+│   ├── clang/                     # 精简后的 Clang 前端（与 llvm/ 同级，LLVM sibling 项目布局）
+│   ├── cmake/                     # 精简树构建所需的公共 CMake 模块
+│   ├── third-party/               # 仅 siphash 头文件（LLVMSupport 的 header-only 依赖）
+│   ├── .clangd                    # 指向 ../build/llvm 的编译数据库
+│   └── loongrisc/                 # 后续自研 runtime 头文件/实现、驱动包装、最小链接器、测试
+├── build/llvm/                    # LLVM+Clang 构建目录（已被 .gitignore 忽略，含 compile_commands.json）
 └── build/                         # 现有仿真器构建目录
 ```
 
-- `compiler/llvm/` 保留自己的 git 提交历史，便于区分“上游原样”“精简提交”“Clang 扩展提交”“LoongRisc 目标提交”。
-- `compiler/llvm/clang/` 保留并精简，作为前端源码直接参与构建；`clang/include/clang/Basic/Builtins*.def`、`Attr.td`、`clang/lib/Headers` 等都在工作树内演进。
+- `compiler/` 直接纳入主仓库 git 跟踪；仓库的 `scripts/format.sh` 也会格式化 `compiler/` 下的源码。
+- `compiler/clang/` 保留并精简，作为前端源码直接参与构建；`clang/include/clang/Basic/Builtins*.def`、`Attr.td`、`clang/lib/Headers` 等都在工作树内演进。
 - `compiler/loongrisc/` 放自研部分：`include/loongrisc_runtime.h`、`include/loongrisc_device.h`、编译器 runtime/ABI 实现、驱动包装 `loongrisc-cc`、最小链接器 `loongrisc-ld` 和测试；前端本身是精简后的 Clang。
-- `llvm/lib/Target/LoongRisc/` 直接放在 LLVM 工作树内，按上游 target 的惯例开发。
+- `compiler/llvm/lib/Target/LoongRisc/` 直接放在 LLVM 工作树内，按上游 target 的惯例开发。
 
-### 3.2 拉取上游与基线构建
+### 3.2 构建与 clangd 编译数据库
 
 ```bash
-mkdir -p compiler
-git clone --depth 1 --branch llvmorg-17.0.6 \
-  https://github.com/llvm/llvm-project.git compiler/llvm
-git -C compiler/llvm switch -c loongrisc/main
+scripts/build-compiler.sh            # 首次配置 + 构建核心工具，生成 build/llvm/compile_commands.json
+JOBS=8 scripts/build-compiler.sh clang opt   # 增量构建指定目标
+RECONFIGURE=1 scripts/build-compiler.sh      # 修改 CMake 后重新配置
+```
 
-cmake -S compiler/llvm/llvm -B build/llvm \
+脚本等价于用以下选项配置 `compiler/llvm` 到 `build/llvm` 并构建：
+
+```bash
+cmake -S compiler/llvm -B build/llvm \
   -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
   -DLLVM_ENABLE_ASSERTIONS=ON \
   -DLLVM_ENABLE_PROJECTS=clang \
   -DLLVM_TARGETS_TO_BUILD="" \
-  -DCLANG_ENABLE_ARCMT=OFF \
-  -DCLANG_ENABLE_STATIC_ANALYZER=OFF \
-  -DLLVM_INCLUDE_TESTS=ON \
+  -DLLVM_INCLUDE_TESTS=OFF \
   -DLLVM_INCLUDE_EXAMPLES=OFF \
   -DLLVM_INCLUDE_BENCHMARKS=OFF \
-  -DLLVM_BUILD_LLVM_DYLIB=OFF \
-  -DLLVM_ENABLE_ZLIB=OFF \
-  -DLLVM_ENABLE_ZSTD=OFF \
-  -DLLVM_ENABLE_TERMINFO=OFF
+  -DLLVM_INCLUDE_DOCS=OFF \
+  -DLLVM_INCLUDE_RUNTIMES=OFF \
+  -DLLVM_ENABLE_BINDINGS=OFF \
+  -DLLVM_ENABLE_ZLIB=OFF -DLLVM_ENABLE_ZSTD=OFF \
+  -DLLVM_ENABLE_LIBXML2=OFF -DLLVM_ENABLE_LIBEDIT=OFF -DLLVM_ENABLE_LIBPFM=OFF \
+  -DLLVM_ENABLE_CURL=OFF -DLLVM_ENABLE_HTTPLIB=OFF \
+  -DLLVM_BUILD_LLVM_DYLIB=OFF -DCLANG_ENABLE_CIR=OFF
+cmake --build build/llvm --target clang opt llc llvm-as llvm-dis llvm-mc llvm-objdump llvm-config -j 8
 ```
 
-- 空 LLVM 目标列表用于证明通用核心和 Clang 前端可独立于后端工作；`clang -cc1 -emit-llvm` 不依赖 LLVM 后端。如果 17.0.6 的 CMake 不接受空列表，则先加入最小 `LoongRisc` 目标骨架，再删除其他后端。
-- 基线阶段构建 `clang`、`llvm-as`、`llvm-dis`、`opt`、`llvm-tblgen`、`clang-tblgen`、`FileCheck`；`llc` 在 M2 目标骨架就绪后加入构建。
-- Clang 构建时间明显长于纯 LLVM，首版直接采用 Release+Assertions，仅构建 `clang` 驱动目标及其依赖库，不再构建分析器、libclang 等非核心组件。
+- 空 LLVM 目标列表用于证明通用核心和 Clang 前端可独立于后端工作；`clang -cc1 -emit-llvm` 不依赖 LLVM 后端。待 M2 加入 `LoongRisc` 后端后，在 `compiler/llvm/CMakeLists.txt` 的 `LLVM_ALL_TARGETS` 增加 `LoongRisc` 并设置 `-DLLVM_TARGETS_TO_BUILD=LoongRisc`。
+- 构建脚本输出 `build/llvm/compile_commands.json`；`compiler/.clangd` 配置 `CompilationDatabase: ../build/llvm`，clangd 会自动索引 `compiler/` 下源码；仓库根 `.clangd` 继续指向仿真器的 `build/compile_commands.json`。
+- 当前构建工具：`clang`、`llvm-as`、`llvm-dis`、`opt`、`llc`、`llvm-mc`、`llvm-objdump`、`llvm-config` 及 TableGen 工具；`llc` 当前无注册目标（尚无 LoongRisc 后端）。
 
 ## 4. LLVM 与 Clang 精简清单
 

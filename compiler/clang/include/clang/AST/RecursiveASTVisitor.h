@@ -2619,12 +2619,11 @@ DEF_TRAVERSE_STMT(GCCAsmStmt, {
   // children() iterates over inputExpr and outputExpr.
 })
 
-DEF_TRAVERSE_STMT(
-    MSAsmStmt,
-    {
-        // FIXME: MS Asm doesn't currently parse Constraints, Clobbers, etc.
-        // Once added this needs to be implemented.
-    })
+DEF_TRAVERSE_STMT(MSAsmStmt,
+                  {
+                      // FIXME: MS Asm doesn't currently parse Constraints,
+                      // Clobbers, etc. Once added this needs to be implemented.
+                  })
 
 DEF_TRAVERSE_STMT(CXXCatchStmt, {
   TRY_TO(TraverseDecl(S->getExceptionDecl()));
@@ -2734,11 +2733,10 @@ DEF_TRAVERSE_STMT(MemberExpr, {
                                             S->getNumTemplateArgs()));
 })
 
-DEF_TRAVERSE_STMT(ImplicitCastExpr,
-                  {
-                      // We don't traverse the cast type, as it's not written in
-                      // the source code.
-                  })
+DEF_TRAVERSE_STMT(ImplicitCastExpr, {
+                                        // We don't traverse the cast type, as
+                                        // it's not written in the source code.
+                                    })
 
 DEF_TRAVERSE_STMT(CStyleCastExpr, {
   TRY_TO(TraverseTypeLoc(S->getTypeInfoAsWritten()->getTypeLoc()));
